@@ -550,11 +550,18 @@ private:
 namespace oeio {
 namespace oechem {
 
+const unsigned int CONF_TEST_DEFAULT = 0;
+const unsigned int CONF_TEST_OMEGA = 1;
+const unsigned int CONF_TEST_ABSOLUTE = 2;
+const unsigned int CONF_TEST_ISOMERIC = 3;
+const unsigned int CONF_TEST_ABS_CANONICAL = 4;
+
 struct ReaderConfig {
     unsigned int format;
     unsigned int iflavor_format;
     unsigned int iflavor;
     unsigned int num_threads;
+    unsigned int conf_test;
 };
 
 struct WriterConfig {

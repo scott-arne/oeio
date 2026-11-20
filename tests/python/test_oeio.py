@@ -687,3 +687,50 @@ class TestExtensionCoverage:
         path = tmp_path / "COPY.SDF"
         shutil.copy(sdf_file, path)
         assert [m.GetTitle() for m in oeio.read(str(path))] == ["ethanol", "benzene"]
+
+
+def _two_conformer_sdf(path):
+    """Two SDF records of one ethanol (same title) followed by methane."""
+    ethanol = oechem.OEMol()
+    oechem.OESmilesToMol(ethanol, "CCO")
+    ethanol.SetTitle("ethanol")
+    ethanol.NewConf(ethanol.GetActive())
+    methane = oechem.OEGraphMol()
+    oechem.OESmilesToMol(methane, "C")
+    methane.SetTitle("methane")
+    ofs = oechem.oemolostream(str(path))
+    oechem.OEWriteMolecule(ofs, ethanol)
+    oechem.OEWriteMolecule(ofs, methane)
+    ofs.close()
+    return str(path)
+
+
+class TestConfTest:
+    """ReaderConfig.conf_test groups consecutive records into conformers."""
+
+    @pytest.mark.parametrize("name", [
+        "CONF_TEST_OMEGA", "CONF_TEST_ABSOLUTE", "CONF_TEST_ISOMERIC", "CONF_TEST_ABS_CANONICAL",
+    ])
+    def test_conf_test_merges_consecutive_records(self, tmp_path, name):
+        import oeio
+
+        cfg = oeio.ReaderConfig()
+        cfg.conf_test = getattr(oeio, name)
+        mols = list(oeio.read(_two_conformer_sdf(tmp_path / "confs.sdf"), cfg))
+        assert [(m.GetTitle(), m.NumConfs()) for m in mols] == [("ethanol", 2), ("methane", 1)]
+
+    def test_default_conf_test_keeps_records_separate(self, tmp_path):
+        import oeio
+
+        cfg = oeio.ReaderConfig()
+        assert cfg.conf_test == oeio.CONF_TEST_DEFAULT == 0
+        mols = list(oeio.read(_two_conformer_sdf(tmp_path / "confs.sdf"), cfg))
+        assert [m.NumConfs() for m in mols] == [1, 1, 1]
+
+    def test_unknown_conf_test_raises_format_error(self, tmp_path):
+        import oeio
+
+        cfg = oeio.ReaderConfig()
+        cfg.conf_test = 99
+        with pytest.raises(oeio.FormatError):
+            oeio.read(_two_conformer_sdf(tmp_path / "confs.sdf"), cfg)

@@ -92,6 +92,25 @@ public:
                                                   : ifs_.GetFormat();
             ifs_.SetFlavor(fmt, cfg.iflavor);
         }
+        switch (cfg.conf_test) {
+            case oechem::CONF_TEST_DEFAULT:
+                break;
+            case oechem::CONF_TEST_OMEGA:
+                ifs_.SetConfTest(OEChem::OEOmegaConfTest());
+                break;
+            case oechem::CONF_TEST_ABSOLUTE:
+                ifs_.SetConfTest(OEChem::OEAbsoluteConfTest());
+                break;
+            case oechem::CONF_TEST_ISOMERIC:
+                ifs_.SetConfTest(OEChem::OEIsomericConfTest());
+                break;
+            case oechem::CONF_TEST_ABS_CANONICAL:
+                ifs_.SetConfTest(OEChem::OEAbsCanonicalConfTest());
+                break;
+            default:
+                throw FormatError("oeio: unknown conf_test value " +
+                                  std::to_string(cfg.conf_test));
+        }
     }
 
     bool next(OEChem::OEGraphMol& mol) override {

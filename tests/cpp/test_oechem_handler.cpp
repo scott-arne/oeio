@@ -341,5 +341,67 @@ TEST(MolSourceTest, PositionDefaultsToNullopt) {
     EXPECT_FALSE(source.position().has_value());
 }
 
+namespace {
+// Two SDF records of one ethanol (same title) followed by methane.
+std::string write_two_conformer_sdf(const std::filesystem::path& dir) {
+    std::string path = (dir / "confs.sdf").string();
+    OEChem::OEMol ethanol;
+    OEChem::OESmilesToMol(ethanol, "CCO");
+    ethanol.SetTitle("ethanol");
+    std::vector<float> coords(ethanol.NumAtoms() * 3);
+    ethanol.GetCoords(coords.data());
+    ethanol.NewConf(coords.data());
+    OEChem::OEGraphMol methane;
+    OEChem::OESmilesToMol(methane, "C");
+    methane.SetTitle("methane");
+    OEChem::oemolostream ofs;
+    if (!ofs.open(path)) throw std::runtime_error("cannot open " + path);
+    OEChem::OEWriteMolecule(ofs, ethanol);  // SDF writes one record per conformer
+    OEChem::OEWriteMolecule(ofs, methane);
+    ofs.close();
+    return path;
+}
+}  // namespace
+
+TEST_F(OEChemHandlerTest, ConfTestMergesConsecutiveRecords) {
+    std::string path = write_two_conformer_sdf(tmpdir_);
+    oechem::ReaderConfig cfg;
+    cfg.conf_test = oechem::CONF_TEST_OMEGA;
+    auto source = FormatRegistry::instance().lookup(path)->make_reader(path, std::any{cfg});
+
+    OEChem::OEMol mol;
+    OEChem::OEMolBase& ref = mol;
+    ASSERT_TRUE(source->next(ref));
+    EXPECT_EQ(std::string(mol.GetTitle()), "ethanol");
+    EXPECT_EQ(mol.NumConfs(), 2u);
+    ASSERT_TRUE(source->next(ref));
+    EXPECT_EQ(std::string(mol.GetTitle()), "methane");
+    EXPECT_EQ(mol.NumConfs(), 1u);
+    EXPECT_FALSE(source->next(ref));
+}
+
+TEST_F(OEChemHandlerTest, DefaultConfTestKeepsRecordsSeparate) {
+    std::string path = write_two_conformer_sdf(tmpdir_);
+    auto source = FormatRegistry::instance().lookup(path)->make_reader(
+        path, std::any{oechem::ReaderConfig{}});
+
+    OEChem::OEMol mol;
+    OEChem::OEMolBase& ref = mol;
+    int count = 0;
+    while (source->next(ref)) {
+        EXPECT_EQ(mol.NumConfs(), 1u);
+        ++count;
+    }
+    EXPECT_EQ(count, 3);
+}
+
+TEST_F(OEChemHandlerTest, UnknownConfTestThrowsFormatError) {
+    std::string path = write_two_conformer_sdf(tmpdir_);
+    oechem::ReaderConfig cfg;
+    cfg.conf_test = 99;
+    const auto* handler = FormatRegistry::instance().lookup(path);
+    EXPECT_THROW(handler->make_reader(path, std::any{cfg}), FormatError);
+}
+
 }  // namespace test
 }  // namespace oeio

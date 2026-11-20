@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `.json`, `.cxsmiles`, the MacroModel extensions, and the rest of OEChem's
   formats now resolve. Formats OEChem adds later resolve without an oeio
   change.
+- **`ReaderConfig.conf_test`** groups consecutive records into
+  multi-conformer molecules on read, like `oemolistream.SetConfTest`. Set it
+  to one of the new constants `CONF_TEST_DEFAULT` (0, every record is its own
+  molecule), `CONF_TEST_OMEGA`, `CONF_TEST_ABSOLUTE`, `CONF_TEST_ISOMERIC`, or
+  `CONF_TEST_ABS_CANONICAL`. An unknown value raises `FormatError` when the
+  reader opens. Python plugin handlers (e.g. oemaestro) do not receive
+  configs.
 
 ### Changed
 
