@@ -483,7 +483,7 @@ void _install_exception_types(PyObject* err,
 // ============================================================================
 #define OEIO_VERSION_MAJOR 0
 #define OEIO_VERSION_MINOR 6
-#define OEIO_VERSION_PATCH 1
+#define OEIO_VERSION_PATCH 2
 
 // ============================================================================
 // Header includes for SWIG compilation
@@ -677,7 +677,9 @@ private:
     _WriterHandle();
 };
 _ReaderHandle* _open_reader(const std::string& path);
+_ReaderHandle* _open_reader(const std::string& path, const oechem::ReaderConfig& config);
 _WriterHandle* _open_writer(const std::string& path);
+_WriterHandle* _open_writer(const std::string& path, const oechem::WriterConfig& config);
 
 }  // namespace oeio
 
@@ -817,14 +819,14 @@ private:
     std::unique_ptr<MolSink> sink_;
 };
 
-/// Create a reader handle for a file path.
-_ReaderHandle* _open_reader(const std::string& path) {
+/// Create a reader handle for a file path, handing ``config`` to the handler.
+_ReaderHandle* _open_reader_with(const std::string& path, const std::any& config) {
     auto* handler = FormatRegistry::instance().lookup(path);
     if (!handler) {
         throw FormatError(
             "oeio: unrecognized file extension for '" + path + "'");
     }
-    auto source = handler->make_reader(path, std::any{});
+    auto source = handler->make_reader(path, config);
     if (!source) {
         throw FileError(
             "oeio: failed to create reader for '" + path + "'");
@@ -832,19 +834,39 @@ _ReaderHandle* _open_reader(const std::string& path) {
     return new _ReaderHandle(std::move(source));
 }
 
-/// Create a writer handle for a file path.
-_WriterHandle* _open_writer(const std::string& path) {
+/// Create a writer handle for a file path, handing ``config`` to the handler.
+_WriterHandle* _open_writer_with(const std::string& path, const std::any& config) {
     auto* handler = FormatRegistry::instance().lookup(path);
     if (!handler) {
         throw FormatError(
             "oeio: unrecognized file extension for '" + path + "'");
     }
-    auto sink = handler->make_writer(path, std::any{});
+    auto sink = handler->make_writer(path, config);
     if (!sink) {
         throw FileError(
             "oeio: failed to create writer for '" + path + "'");
     }
     return new _WriterHandle(std::move(sink));
+}
+
+/// Create a reader handle for a file path with the handler's default config.
+_ReaderHandle* _open_reader(const std::string& path) {
+    return _open_reader_with(path, std::any{});
+}
+
+/// Create a reader handle for a file path with an OEChem reader config.
+_ReaderHandle* _open_reader(const std::string& path, const oechem::ReaderConfig& config) {
+    return _open_reader_with(path, std::any(config));
+}
+
+/// Create a writer handle for a file path with the handler's default config.
+_WriterHandle* _open_writer(const std::string& path) {
+    return _open_writer_with(path, std::any{});
+}
+
+/// Create a writer handle for a file path with an OEChem writer config.
+_WriterHandle* _open_writer(const std::string& path, const oechem::WriterConfig& config) {
+    return _open_writer_with(path, std::any(config));
 }
 
 }  // namespace oeio
@@ -1093,8 +1115,10 @@ def read(path, config=None):
     """Open a molecule reader for ``path``.
 
     :param path: Path to a molecular file.
-    :param config: Optional handler-specific configuration.
+    :param config: Optional :class:`ReaderConfig` (format override and input
+        flavor for OEChem-native formats; other built-in formats ignore it).
     :returns: A :class:`Reader` that is both iterable and a context manager.
+    :raises TypeError: If ``config`` is not a :class:`ReaderConfig`.
 
     Example::
 
@@ -1102,7 +1126,10 @@ def read(path, config=None):
             for mol in reader:
                 print(mol.GetTitle())
     """
-    handle = _open_reader(str(path))
+    if config is None:
+        handle = _open_reader(str(path))
+    else:
+        handle = _open_reader(str(path), config)
     return Reader(handle)
 
 
@@ -1112,8 +1139,10 @@ def write(path, config=None):
     Returns a context manager that wraps a _WriterHandle.
 
     :param path: Path to write to.
-    :param config: Optional handler-specific configuration.
+    :param config: Optional :class:`WriterConfig` (format override and output
+        flavor for OEChem-native formats; other built-in formats ignore it).
     :returns: _WriterHandle context manager.
+    :raises TypeError: If ``config`` is not a :class:`WriterConfig`.
 
     Example::
 
@@ -1121,7 +1150,9 @@ def write(path, config=None):
             for mol in oeio.read("input.sdf"):
                 writer.append(mol)
     """
-    return _open_writer(str(path))
+    if config is None:
+        return _open_writer(str(path))
+    return _open_writer(str(path), config)
 
 
 def filter(iterable, predicate):

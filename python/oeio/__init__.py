@@ -13,8 +13,8 @@ import warnings
 from importlib import metadata
 from pathlib import Path
 
-__version__ = "0.6.1"
-__version_info__ = (0, 6, 1)
+__version__ = "0.6.2"
+__version_info__ = (0, 6, 2)
 
 
 _OPENEYE_COMPAT_PRELOAD_PATHS: list[str] = []
@@ -712,7 +712,8 @@ def read(path, config=None):
         ``read_into`` or default to ``OEMol``.
 
     :param path: Path to a molecular file.
-    :param config: Optional handler-specific configuration.
+    :param config: Optional :class:`ReaderConfig` for OEChem-native formats.
+        Plugin handlers are opened by path alone and do not receive it.
     :returns: A :class:`Reader` (built-in formats) or a plugin-specific iterable.
     """
     path = str(path)
@@ -729,7 +730,8 @@ def write(path, config=None):
     C++ FormatRegistry.
 
     :param path: Path to write to.
-    :param config: Optional handler-specific configuration.
+    :param config: Optional :class:`WriterConfig` for OEChem-native formats.
+        Plugin handlers are opened by path alone and do not receive it.
     :returns: A context manager with an ``add(mol)`` method.
     """
     path = str(path)

@@ -158,29 +158,18 @@ public:
     }
 
     bool write(const OEChem::OEMolBase& mol) override {
-        // OEWriteMolecule overloads resolve by static type. The OEMCMolBase&
-        // overload writes every conformer as its own record using each
-        // conformer's own title/data, whereas the OEMolBase& overload writes a
-        // single record using the molecule-level title/data. Route genuinely
-        // multi-conformer molecules through the OEMCMolBase& overload so their
-        // conformers survive; keep single-conformer molecules on the
-        // OEMolBase& overload so molecule-level title/SD data (as set by
-        // transforms) is what gets written. OEWriteConstMolecule preserves
-        // const-correctness (no const_cast).
-        //
-        // Tradeoff: for a genuinely multi-conformer molecule, per-record output
-        // reflects each conformer's own title/data, so a molecule-level-only
-        // title change may not surface — the necessary cost of not collapsing
-        // conformers. No conformer data is lost.
+        // OEWriteMolecule overloads resolve by static type, so dispatch on the
+        // dynamic type. OEWriteConstMolecule preserves const-correctness (no
+        // const_cast) and returns an OEWriteMolReturnCode, where Success is 0.
         if (auto* mc = dynamic_cast<const OEChem::OEMCMolBase*>(&mol)) {
-            if (mc->NumConfs() > 1) {
-                return OEChem::OEWriteConstMolecule(ofs_, *mc) != 0;
+            if (mc->NumConfs() > 0) {
+                return write_multiconformer(*mc);
             }
         }
         if (auto* q = dynamic_cast<const OEChem::OEQMolBase*>(&mol)) {
-            return OEChem::OEWriteConstMolecule(ofs_, *q) != 0;
+            return succeeded(OEChem::OEWriteConstMolecule(ofs_, *q));
         }
-        return OEChem::OEWriteConstMolecule(ofs_, mol) != 0;
+        return succeeded(OEChem::OEWriteConstMolecule(ofs_, mol));
     }
 
     void close() override {
@@ -188,6 +177,37 @@ public:
     }
 
 private:
+    static bool succeeded(int code) {
+        return code == OEChem::OEWriteMolReturnCode::Success;
+    }
+
+    /// Write an OEMCMolBase through the OEMCMolBase& overload.
+    ///
+    /// That overload writes each conformer as its own record carrying both the
+    /// molecule's and the conformer's data. This matters even for a single
+    /// conformer: reading an SDF record into an OEMol puts its SD tags on the
+    /// conformer, and the OEMolBase& overload would drop them.
+    ///
+    /// Each record takes the conformer's title. Readers give conformers their
+    /// own title, so a molecule-level SetTitle (e.g. from a transform) would not
+    /// reach the file. For a single conformer the molecule title wins: when it
+    /// differs from the conformer's, a copy with the conformer retitled is
+    /// written, leaving the caller's molecule untouched. Conformer titles fall
+    /// back to the molecule title when unset, so the copy happens only when the
+    /// two genuinely differ. A genuinely multi-conformer molecule keeps each
+    /// conformer's own title.
+    bool write_multiconformer(const OEChem::OEMCMolBase& mc) {
+        if (mc.NumConfs() == 1) {
+            const std::string title = mc.GetTitle();
+            if (title != mc.GetActive()->GetTitle()) {
+                OEChem::OEMol retitled(mc);
+                retitled.GetActive()->SetTitle(title);
+                return succeeded(OEChem::OEWriteMolecule(ofs_, retitled));
+            }
+        }
+        return succeeded(OEChem::OEWriteConstMolecule(ofs_, mc));
+    }
+
     OEChem::oemolostream ofs_;
 };
 

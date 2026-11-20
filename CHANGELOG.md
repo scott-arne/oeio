@@ -5,6 +5,30 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-11-20
+
+### Fixed
+
+- **`oeio.read(path, config)` and `oeio.write(path, config)` now apply the
+  config in Python.** The bindings previously opened every reader and writer
+  with an empty config, so a `ReaderConfig`/`WriterConfig` format override or
+  input/output flavor was accepted and silently ignored. Passing the wrong
+  config type (e.g. a `ReaderConfig` to `write`) now raises `TypeError`.
+  Python-registered plugin handlers (e.g. oemaestro) are still opened by path
+  alone and do not receive the config.
+- **Writing a single-conformer `OEMol` keeps its conformer-level data.**
+  Reading an SDF record into an `OEMol` puts its SD tags on the conformer; the
+  writer used the single-record `OEMolBase&` path, which writes only
+  molecule-level data, so those tags were dropped (and an OEB round trip also
+  lost the title). Single-conformer `OEMol`s now write through the
+  `OEMCMolBase&` path, carrying both molecule- and conformer-level data as
+  `OEWriteMolecule` does. The molecule title still wins: when it differs from
+  the conformer's (e.g. after `SetTitle` in a transform), a retitled copy is
+  written and the caller's molecule is left unchanged.
+- **`writer.append()` (and C++ `Writer::append`) return `True` on success.**
+  The OEChem sink compared `OEWriteMolecule`'s return code against zero, but
+  zero is `OEWriteMolReturnCode::Success`, so success reported `False`.
+
 ## [0.5.0] - 2026-07-22
 
 ### Added

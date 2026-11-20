@@ -142,6 +142,30 @@ with oeio.write("output.sdf") as writer:
         writer.append(mol)
 ```
 
+**Formats and flavors:**
+
+```python
+import oeio
+from openeye import oechem
+
+# Read PDB with Spruce-style input flavor
+rcfg = oeio.ReaderConfig()
+rcfg.iflavor_format = oechem.OEFormat_PDB
+rcfg.iflavor = oechem.OEIFlavor_PDB_SpruceDefault
+for mol in oeio.read("complex.pdb", rcfg):
+    ...
+
+# Write Kekulé SMILES
+wcfg = oeio.WriterConfig()
+wcfg.oflavor_format = oechem.OEFormat_SMI
+wcfg.oflavor = oechem.OEOFlavor_SMI_Kekule | oechem.OEOFlavor_SMI_Canonical
+with oeio.write("output.smi", wcfg) as writer:
+    ...
+```
+
+`format` overrides the format the extension implies; the path still needs a
+registered extension for oeio to pick a handler.
+
 **In-memory serialization (bytes / string):**
 
 Convert a single molecule to/from `bytes` or `str` without touching the

@@ -266,5 +266,46 @@ TEST_F(OEChemHandlerTest, NextOEGraphMolFlattensMultiConformer) {
     EXPECT_EQ(count, 3);  // one single-conformer record per conformer
 }
 
+TEST_F(OEChemHandlerTest, AppendReturnsTrueOnSuccess) {
+    auto writer = oeio::write((tmpdir_ / "ok.sdf").string());
+    OEChem::OEGraphMol mol;
+    OEChem::OESmilesToMol(mol, "CCO");
+    EXPECT_TRUE(writer.append(mol));
+}
+
+TEST_F(OEChemHandlerTest, WriteSingleConformerOEMolKeepsConformerData) {
+    // Reading an SDF record into an OEMol puts its SD tags on the conformer.
+    std::string in_path = (tmpdir_ / "tagged.sdf").string();
+    {
+        OEChem::OEGraphMol src;
+        OEChem::OESmilesToMol(src, "CCO");
+        src.SetTitle("ethanol");
+        OEChem::OESetSDData(src, "foo", "bar");
+        OEChem::oemolostream ofs;
+        ASSERT_TRUE(ofs.open(in_path));
+        OEChem::OEWriteMolecule(ofs, src);
+    }
+    OEChem::OEMol mol;
+    {
+        OEChem::oemolistream ifs;
+        ASSERT_TRUE(ifs.open(in_path));
+        ASSERT_TRUE(OEChem::OEReadMolecule(ifs, mol));
+    }
+    ASSERT_EQ(mol.NumConfs(), 1u);
+
+    std::string out_path = (tmpdir_ / "out.sdf").string();
+    {
+        auto writer = oeio::write(out_path);
+        EXPECT_TRUE(writer.append(mol));
+    }
+
+    OEChem::oemolistream ifs;
+    ASSERT_TRUE(ifs.open(out_path));
+    OEChem::OEGraphMol back;
+    ASSERT_TRUE(OEChem::OEReadMolecule(ifs, back));
+    EXPECT_EQ(std::string(back.GetTitle()), "ethanol");
+    EXPECT_EQ(OEChem::OEGetSDData(back, "foo"), "bar");
+}
+
 }  // namespace test
 }  // namespace oeio
