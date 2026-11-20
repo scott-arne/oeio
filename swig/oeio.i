@@ -647,6 +647,8 @@ namespace oeio {
 class _ReaderHandle {
 public:
     bool next(OEChem::OEMolBase& mol);
+    // Position in the input, or -1 when the source does not track one.
+    long long tell();
     // Read mol + up to grids.size() grids (filled in place via the grid-list
     // input typemap). Returns N (>=0), the record's grid count, or -1 at EOF.
     int next_grids(OEChem::OEMolBase& mol,
@@ -701,6 +703,13 @@ public:
     bool next(OEChem::OEMolBase& mol) {
         if (!source_) return false;
         return source_->next(mol);
+    }
+
+    /// Position in the input, or -1 when the source does not track one.
+    long long tell() {
+        if (!source_) return -1;
+        auto pos = source_->position();
+        return pos ? static_cast<long long>(*pos) : -1;
     }
 
     /// Read mol + fill up to grids.size() caller-owned grids in place.
@@ -1096,6 +1105,21 @@ class Reader:
             self._reattach_cpp_data(mol)
             yield mol
             mol = cls()
+
+    def tell(self):
+        """Return the reader's position in the input, or ``None``.
+
+        For OEChem formats this is ``oemolistream.tell()``: the offset of the
+        next record in the uncompressed input. Formats that do not track a
+        position return ``None``.
+
+        :returns: An ``int`` offset, or ``None``.
+        :raises ValueError: If the reader is closed.
+        """
+        if self._closed:
+            raise ValueError("I/O operation on closed reader")
+        pos = self._handle.tell()
+        return None if pos < 0 else pos
 
     def __enter__(self):
         return self

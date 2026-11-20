@@ -307,5 +307,39 @@ TEST_F(OEChemHandlerTest, WriteSingleConformerOEMolKeepsConformerData) {
     EXPECT_EQ(OEChem::OEGetSDData(back, "foo"), "bar");
 }
 
+TEST_F(OEChemHandlerTest, PositionAdvancesWithEachRecord) {
+    std::string path = write_temp_sdf();
+    auto* handler = oeio::FormatRegistry::instance().lookup(path);
+    ASSERT_NE(handler, nullptr);
+    auto source = handler->make_reader(path, std::any{});
+
+    auto start = source->position();
+    ASSERT_TRUE(start.has_value());
+    EXPECT_EQ(*start, 0u);
+
+    OEChem::OEGraphMol mol;
+    ASSERT_TRUE(source->next(mol));
+    auto first = source->position();
+    ASSERT_TRUE(first.has_value());
+    EXPECT_GT(*first, *start);
+
+    ASSERT_TRUE(source->next(mol));
+    auto second = source->position();
+    ASSERT_TRUE(second.has_value());
+    EXPECT_GT(*second, *first);
+}
+
+namespace {
+class NoPositionSource : public MolSource {
+public:
+    bool next(OEChem::OEGraphMol&) override { return false; }
+};
+}  // namespace
+
+TEST(MolSourceTest, PositionDefaultsToNullopt) {
+    NoPositionSource source;
+    EXPECT_FALSE(source.position().has_value());
+}
+
 }  // namespace test
 }  // namespace oeio

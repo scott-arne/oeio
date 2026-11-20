@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.2] - 2026-11-20
 
+### Added
+
+- **`Reader.tell()`** returns the reader's position in the input, or `None`
+  for formats that do not track one. For OEChem formats it is
+  `oemolistream::tell()`: the offset of the next record in the uncompressed
+  input. C++ `MolSource` gains a virtual `position()` that returns
+  `std::nullopt` by default.
+
 ### Fixed
 
 - **`oeio.read(path, config)` and `oeio.write(path, config)` now apply the

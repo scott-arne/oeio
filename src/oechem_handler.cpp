@@ -81,6 +81,10 @@ public:
         return false;
     }
 
+    std::optional<std::uint64_t> position() override {
+        return static_cast<std::uint64_t>(ifs_.tell());
+    }
+
     oeio::ReadResult try_next(OEChem::OEMolBase& mol) override {
         // Terminal state: once a non-EOF failure occurs, all subsequent calls return EndOfStream.
         if (failed_) {

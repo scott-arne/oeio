@@ -620,3 +620,39 @@ class TestExceptions:
 
         with pytest.raises(RuntimeError):
             oeio.write(str(tmp_path / "bad.xyzzy"))
+
+
+class TestReaderTell:
+    """Reader.tell() reports the reader's position in the input."""
+
+    def test_tell_starts_at_zero(self, sdf_file):
+        import oeio
+
+        with oeio.read(sdf_file) as reader:
+            assert reader.tell() == 0
+
+    def test_tell_reaches_end_of_file(self, sdf_file):
+        import os
+
+        import oeio
+
+        positions = []
+        with oeio.read(sdf_file) as reader:
+            for _ in reader:
+                positions.append(reader.tell())
+        assert len(positions) == 2
+        assert 0 < positions[0] < positions[1] == os.path.getsize(sdf_file)
+
+    def test_tell_is_none_without_position(self, cube_file):
+        import oeio
+
+        with oeio.read(cube_file) as reader:
+            assert reader.tell() is None
+
+    def test_tell_on_closed_reader_raises(self, sdf_file):
+        import oeio
+
+        reader = oeio.read(sdf_file)
+        reader.close()
+        with pytest.raises(ValueError):
+            reader.tell()
