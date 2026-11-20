@@ -10,13 +10,45 @@
 #include <oechem.h>
 #include <oesystem.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace oeio {
 namespace builtin {
 
 namespace {
+
+/// Every extension in OEChem's format table, each with a ".gz" variant.
+///
+/// OEGetFormatExtension returns a comma-separated list without dots
+/// (e.g. "sdf,sd"). Deriving the list from OEChem means formats OEChem adds
+/// open through oeio without an oeio change.
+std::vector<std::string> oechem_extensions() {
+    std::vector<std::string> exts;
+    auto add = [&exts](const std::string& ext) {
+        if (std::find(exts.begin(), exts.end(), ext) == exts.end()) {
+            exts.push_back(ext);
+        }
+    };
+    for (unsigned int fmt = 1; fmt < OEChem::OEFormat::MAXFORMAT; ++fmt) {
+        const char* list = OEChem::OEGetFormatExtension(fmt);
+        if (list == nullptr) continue;
+        std::stringstream ss(list);
+        std::string ext;
+        while (std::getline(ss, ext, ',')) {
+            if (ext.empty()) continue;
+            add("." + ext);
+            add("." + ext + ".gz");
+        }
+    }
+    // oeio registered ".mmcif" before this list came from OEChem's table,
+    // which does not contain it; keep it so those paths still resolve.
+    add(".mmcif");
+    return exts;
+}
 
 /// Reads one record using the OEReadMolecule overload that matches the
 /// molecule's dynamic type.
@@ -225,19 +257,7 @@ public:
     FormatInfo info() const override {
         return {
             "OEChem",
-            {
-                // Compound (gzipped) extensions first — registry sorts by length,
-                // but having them pre-sorted is cleaner for readability.
-                ".oeb.gz", ".sdf.gz", ".mol2.gz", ".pdb.gz", ".smi.gz",
-                ".csv.gz", ".xyz.gz", ".ent.gz",
-                // Simple extensions.
-                ".sdf", ".mol", ".mol2", ".pdb", ".ent",
-                ".oeb", ".oez",
-                ".smi", ".ism", ".can",
-                ".csv", ".xyz",
-                ".fasta", ".cif", ".mmcif",
-                ".mopac", ".cdx"
-            },
+            oechem_extensions(),
             "OpenEye OEChem native formats",
             true,   // supports_read
             true,   // supports_write

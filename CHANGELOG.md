@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `oemolistream::tell()`: the offset of the next record in the uncompressed
   input. C++ `MolSource` gains a virtual `position()` that returns
   `std::nullopt` by default.
+- **Every OEChem extension opens through oeio.** The OEChem handler's
+  extension list is built from OEChem's format table (`OEGetFormatExtension`)
+  with a `.gz` variant of each, so `.sd`, `.mdl`, `.ism.gz`, `.inchi`,
+  `.json`, `.cxsmiles`, the MacroModel extensions, and the rest of OEChem's
+  formats now resolve. Formats OEChem adds later resolve without an oeio
+  change.
+
+### Changed
+
+- **Extension lookup is case-insensitive** (`x.SDF` and `x.Sdf.GZ` resolve
+  like `x.sdf`), matching `oemolistream`.
 
 ### Fixed
 

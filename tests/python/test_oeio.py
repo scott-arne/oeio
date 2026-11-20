@@ -656,3 +656,34 @@ class TestReaderTell:
         reader.close()
         with pytest.raises(ValueError):
             reader.tell()
+
+
+class TestExtensionCoverage:
+    """Every OEChem extension, in any case, opens through oeio."""
+
+    def test_formats_list_every_oechem_extension(self):
+        import oeio
+
+        registered = set(next(f for f in oeio.formats() if f.name == "OEChem").extensions)
+        for fmt in range(1, oechem.OEFormat_MAXFORMAT):
+            for ext in oechem.OEGetFormatExtension(fmt).split(","):
+                assert f".{ext}" in registered
+                assert f".{ext}.gz" in registered
+
+    def test_read_sd_extension(self, sdf_file, tmp_path):
+        import shutil
+
+        import oeio
+
+        path = tmp_path / "copy.sd"
+        shutil.copy(sdf_file, path)
+        assert [m.GetTitle() for m in oeio.read(str(path))] == ["ethanol", "benzene"]
+
+    def test_read_uppercase_extension(self, sdf_file, tmp_path):
+        import shutil
+
+        import oeio
+
+        path = tmp_path / "COPY.SDF"
+        shutil.copy(sdf_file, path)
+        assert [m.GetTitle() for m in oeio.read(str(path))] == ["ethanol", "benzene"]
