@@ -1146,10 +1146,15 @@ def read(path, config=None):
     """Open a molecule reader for ``path``.
 
     :param path: Path to a molecular file.
-    :param config: Optional :class:`ReaderConfig` (format override and input
-        flavor for OEChem-native formats; other built-in formats ignore it).
+    :param config: Optional :class:`ReaderConfig` (format override, input
+        flavor, and ``conf_test`` for OEChem-native formats; other built-in
+        formats ignore it). ``conf_test`` applies when reading ``OEMol`` (the
+        default); ``OEGraphMol`` reads, e.g. ``as_type(oechem.OEGraphMol)``,
+        ignore it.
     :returns: A :class:`Reader` that is both iterable and a context manager.
     :raises TypeError: If ``config`` is not a :class:`ReaderConfig`.
+    :raises FormatError: If the extension is unknown or names a format OEChem
+        cannot read (e.g. ``.inchikey``).
 
     Example::
 
@@ -1174,6 +1179,8 @@ def write(path, config=None):
         flavor for OEChem-native formats; other built-in formats ignore it).
     :returns: _WriterHandle context manager.
     :raises TypeError: If ``config`` is not a :class:`WriterConfig`.
+    :raises FormatError: If the extension is unknown or names a format OEChem
+        cannot write (e.g. ``.rdf``).
 
     Example::
 

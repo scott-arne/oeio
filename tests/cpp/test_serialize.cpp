@@ -58,6 +58,49 @@ TEST(Serialize, SingleConfOEMolKeepsMoleculeTitle) {
     EXPECT_STREQ(back.GetTitle(), "mol-level-title");
 }
 
+namespace {
+
+// An OEMol read from a tagged SDF record. OEChem puts the record's SD tags on
+// the conformer, not the molecule.
+OEMol make_tagged_oemol() {
+    OEGraphMol src = make_ethanol();
+    OESetSDData(src, "foo", "bar");
+    OEMol mol;
+    oeio::mol_from_string(mol, oeio::mol_to_string(src, "sdf"), "sdf");
+    return mol;
+}
+
+}  // namespace
+
+class SerializeSingleConfOEMol : public ::testing::TestWithParam<const char*> {};
+
+TEST_P(SerializeSingleConfOEMol, KeepsTitleAndConformerTag) {
+    OEMol mol = make_tagged_oemol();
+    ASSERT_EQ(mol.NumConfs(), 1u);
+    ASSERT_EQ(OEGetSDData(*mol.GetActive(), "foo"), "bar");
+
+    const std::string b = oeio::mol_to_bytes(mol, GetParam());
+    OEGraphMol back;
+    ASSERT_TRUE(oeio::mol_from_bytes(back, b, GetParam()));
+    EXPECT_STREQ(back.GetTitle(), "ethanol");
+    EXPECT_EQ(OEGetSDData(back, "foo"), "bar");
+}
+
+TEST_P(SerializeSingleConfOEMol, MoleculeTitleWinsAndCallerIsUnchanged) {
+    OEMol mol = make_tagged_oemol();
+    mol.SetTitle("renamed");
+
+    const std::string b = oeio::mol_to_bytes(mol, GetParam());
+    OEGraphMol back;
+    ASSERT_TRUE(oeio::mol_from_bytes(back, b, GetParam()));
+    EXPECT_STREQ(back.GetTitle(), "renamed");
+    EXPECT_EQ(OEGetSDData(back, "foo"), "bar");
+    EXPECT_STREQ(mol.GetActive()->GetTitle(), "ethanol");
+}
+
+INSTANTIATE_TEST_SUITE_P(Formats, SerializeSingleConfOEMol,
+                         ::testing::Values("oeb", "sdf"));
+
 TEST(Serialize, OebBytesRoundTrip) {
     OEGraphMol mol = make_ethanol();
     const std::string b = oeio::mol_to_bytes(mol);  // default OEB

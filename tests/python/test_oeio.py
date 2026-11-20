@@ -206,6 +206,33 @@ class TestWriteOEMolData:
                 assert mol.GetActive().GetTitle() == "ethanol"
 
 
+class TestToBytesOEMolData:
+    """to_bytes keeps a single-conformer OEMol's title and conformer data, like write()."""
+
+    @pytest.mark.parametrize("fmt", ["oeb", "sdf"])
+    def test_title_and_conformer_tag_survive(self, tagged_sdf, fmt):
+        import oeio
+
+        mol = next(iter(oeio.read(tagged_sdf)))
+        data = oeio.to_bytes(mol, fmt)
+
+        back = oeio.from_bytes(data, fmt)
+        assert back.GetTitle() == "ethanol"
+        assert oechem.OEGetSDData(back.GetActive(), "foo") == "bar"
+        flat = oeio.from_bytes(data, fmt, mol_type=oechem.OEGraphMol)
+        assert (flat.GetTitle(), oechem.OEGetSDData(flat, "foo")) == ("ethanol", "bar")
+
+    @pytest.mark.parametrize("fmt", ["oeb", "sdf"])
+    def test_molecule_title_wins(self, tagged_sdf, fmt):
+        import oeio
+
+        mol = next(iter(oeio.read(tagged_sdf)))
+        mol.SetTitle("renamed")
+        back = oeio.from_bytes(oeio.to_bytes(mol, fmt), fmt, mol_type=oechem.OEGraphMol)
+        assert (back.GetTitle(), oechem.OEGetSDData(back, "foo")) == ("renamed", "bar")
+        assert mol.GetActive().GetTitle() == "ethanol"
+
+
 class TestConfig:
     """ReaderConfig / WriterConfig passed to read() / write() take effect."""
 
@@ -689,6 +716,66 @@ class TestExtensionCoverage:
         path = tmp_path / "COPY.SDF"
         shutil.copy(sdf_file, path)
         assert [m.GetTitle() for m in oeio.read(str(path))] == ["ethanol", "benzene"]
+
+    @pytest.mark.parametrize("name", ["out.rdf", "out.rd", "out.skc", "OUT.RDF.gz"])
+    def test_write_read_only_extension_raises_format_error(self, tmp_path, name):
+        """OEChem cannot write RDF or ISIS sketch files; nothing is written."""
+        import oeio
+
+        path = tmp_path / name
+        with pytest.raises(oeio.FormatError):
+            oeio.write(str(path))
+        assert not path.exists()
+
+    @pytest.mark.parametrize("name", ["in.inchikey", "in.mf", "in.sln", "in.mf.gz"])
+    def test_read_write_only_extension_raises_format_error(self, tmp_path, name):
+        """OEChem cannot read these formats; they must not parse as SMILES."""
+        import oeio
+
+        path = tmp_path / name
+        path.write_text("CCO ethanol\n")
+        with pytest.raises(oeio.FormatError):
+            oeio.read(str(path))
+
+    def test_mmcif_reads_like_cif(self, tmp_path, capfd):
+        """A .mmcif copy of an mmCIF file reads like OEChem's own .cif name, quietly."""
+        import shutil
+
+        import oeio
+
+        cif = tmp_path / "m.cif"
+        mol = oechem.OEGraphMol()
+        oechem.OESmilesToMol(mol, "CCO")
+        mol.SetTitle("ethanol")
+        ofs = oechem.oemolostream()
+        assert ofs.open(str(cif))
+        assert ofs.SetFormat(oechem.OEFormat_MMCIF)
+        assert oechem.OEWriteMolecule(ofs, mol) == oechem.OEWriteMolReturnCode_Success
+        ofs.close()
+        expected = [(m.GetTitle(), m.NumAtoms()) for m in oeio.read(str(cif))]
+        assert expected == [("ethanol", 3)]
+
+        mmcif = tmp_path / "m.mmcif"
+        shutil.copy(cif, mmcif)
+        capfd.readouterr()
+        assert [(m.GetTitle(), m.NumAtoms()) for m in oeio.read(str(mmcif))] == expected
+        assert "Warning" not in capfd.readouterr().err
+
+    @pytest.mark.parametrize("name", ["out.mmcif", "OUT.MMCIF.gz"])
+    def test_mmcif_writes_mmcif(self, ethanol_mol, tmp_path, name):
+        """Writing .mmcif produces mmCIF, not the SMILES fallback."""
+        import oeio
+
+        path = str(tmp_path / name)
+        ethanol_mol.SetTitle("ethanol")
+        with oeio.write(path) as writer:
+            assert writer.append(ethanol_mol)
+
+        ifs = oechem.oemolistream()
+        assert ifs.open(path)
+        ifs.SetFormat(oechem.OEFormat_MMCIF)
+        assert [(m.GetTitle(), m.NumAtoms()) for m in ifs.GetOEGraphMols()] == [("ethanol", 3)]
+        assert [(m.GetTitle(), m.NumAtoms()) for m in oeio.read(path)] == [("ethanol", 3)]
 
 
 def _two_conformer_sdf(path):

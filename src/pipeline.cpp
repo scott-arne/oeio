@@ -41,6 +41,10 @@ public:
         return upstream_ && upstream_->can_resynchronize();
     }
 
+    std::optional<std::uint64_t> position() override {
+        return upstream_ ? upstream_->position() : std::nullopt;
+    }
+
     ReadResult try_next(OEChem::OEMolBase& mol) override {
         // Loop on upstream try_next(); pass RecordError and EndOfStream through
         // UNCHANGED (including message and resynchronized). Apply the predicate
@@ -109,6 +113,10 @@ public:
 
     bool can_resynchronize() const override {
         return upstream_ && upstream_->can_resynchronize();
+    }
+
+    std::optional<std::uint64_t> position() override {
+        return upstream_ ? upstream_->position() : std::nullopt;
     }
 
     ReadResult try_next(OEChem::OEMolBase& mol) override {

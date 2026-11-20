@@ -11,12 +11,55 @@
 #include <oesystem.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace oeio {
+
+namespace detail {
+
+/// Picks the OEMCMolBase record oeio writes for `mol`, or returns nullptr when
+/// `mol` should be written through the overload for its own type.
+///
+/// An OEMCMolBase with conformers is written through the OEMCMolBase overload,
+/// which writes each conformer as its own record carrying both the molecule's
+/// and the conformer's data. This matters even for a single conformer: reading
+/// an SDF record into an OEMol puts its SD tags on the conformer, and the
+/// OEMolBase overload would drop them.
+///
+/// Each record takes the conformer's title. Readers give conformers their own
+/// title, so a molecule-level SetTitle (e.g. from a transform) would not reach
+/// the output. For a single conformer the molecule title wins: when it differs
+/// from the conformer's, the conformer is retitled in a copy held in
+/// `retitled`, leaving the caller's molecule untouched. Conformer titles fall
+/// back to the molecule title when unset, so the copy happens only when the two
+/// genuinely differ. A genuinely multi-conformer molecule keeps each
+/// conformer's own title.
+///
+/// OEChemMolSink::write and the in-memory serializers (serialize.cpp) both use
+/// this, so files and byte payloads carry the same data. The returned pointer
+/// may point into `retitled`, which must outlive the write.
+const OEChem::OEMCMolBase* mcmol_for_write(const OEChem::OEMolBase& mol,
+                                           std::optional<OEChem::OEMol>& retitled) {
+    const auto* mc = dynamic_cast<const OEChem::OEMCMolBase*>(&mol);
+    if (mc == nullptr || mc->NumConfs() == 0) return nullptr;
+    if (mc->NumConfs() == 1) {
+        const std::string title = mc->GetTitle();
+        if (title != mc->GetActive()->GetTitle()) {
+            retitled.emplace(*mc);
+            retitled->GetActive()->SetTitle(title);
+            return &retitled->MCMol();
+        }
+    }
+    return mc;
+}
+
+}  // namespace detail
+
 namespace builtin {
 
 namespace {
@@ -44,10 +87,43 @@ std::vector<std::string> oechem_extensions() {
             add("." + ext + ".gz");
         }
     }
-    // oeio registered ".mmcif" before this list came from OEChem's table,
-    // which does not contain it; keep it so those paths still resolve.
+    // OEChem's table names mmCIF ".cif" and has no ".mmcif". oeio registered
+    // ".mmcif" before this list came from the table; it opens as mmCIF (see
+    // extension_alias_format).
     add(".mmcif");
+    add(".mmcif.gz");
     return exts;
+}
+
+/// The format oeio assigns to an extension OEChem's table lacks, or 0.
+///
+/// The only such extension is ".mmcif" (optionally gzipped), which maps to
+/// OEFormat::MMCIF. Opening such a path makes OEChem warn that it cannot set a
+/// format for the extension and fall back to SMILES; the caller sets this
+/// format explicitly instead.
+unsigned int extension_alias_format(const std::string& path) {
+    std::string lower(path);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    auto ends_with = [&lower](const std::string& suffix) {
+        return lower.size() >= suffix.size() &&
+               lower.compare(lower.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    if (ends_with(".gz")) lower.resize(lower.size() - 3);
+    return ends_with(".mmcif") ? OEChem::OEFormat::MMCIF : 0u;
+}
+
+/// Opens `stream` on `path`, without OEChem's warning about an unknown
+/// extension when `alias_format` (from extension_alias_format) is set and
+/// about to replace the format OEChem would pick. The error level is
+/// thread-local, so other threads' messages are unaffected.
+template <typename Stream>
+bool open_quietly_if_aliased(Stream& stream, const std::string& path,
+                             unsigned int alias_format) {
+    if (alias_format == 0) return stream.open(path);
+    OESystem::OEScopedErrorLevelOverride quiet(
+        std::max(OESystem::OEThrow.GetLevel(), OESystem::OEErrorLevel::Error));
+    return stream.open(path);
 }
 
 /// Reads one record using the OEReadMolecule overload that matches the
@@ -81,11 +157,18 @@ public:
     /// \param path The file path to read from.
     /// \param cfg Reader configuration.
     OEChemMolSource(const std::string& path, const oechem::ReaderConfig& cfg) {
-        if (!ifs_.open(path)) {
+        // Check the format before opening: oemolistream falls back to SMILES
+        // for a format it cannot read (e.g. ".inchikey") instead of failing.
+        const unsigned int alias = extension_alias_format(path);
+        const unsigned int format = cfg.format != 0 ? cfg.format : alias;
+        if (format != 0 ? !OEChem::OEIsReadable(format) : !OEChem::OEIsReadable(path)) {
+            throw FormatError("oeio: OEChem cannot read the format of '" + path + "'");
+        }
+        if (!open_quietly_if_aliased(ifs_, path, alias)) {
             throw FileError("oeio: unable to open '" + path + "' for reading");
         }
-        if (cfg.format != 0) {
-            ifs_.SetFormat(cfg.format);
+        if (format != 0) {
+            ifs_.SetFormat(format);
         }
         if (cfg.iflavor != 0) {
             unsigned int fmt = cfg.iflavor_format ? cfg.iflavor_format
@@ -199,11 +282,19 @@ public:
     /// \param path The file path to write to.
     /// \param cfg Writer configuration.
     OEChemMolSink(const std::string& path, const oechem::WriterConfig& cfg) {
-        if (!ofs_.open(path)) {
+        // Check the format before opening, which creates the file:
+        // oemolostream falls back to SMILES for a format it cannot write
+        // (e.g. ".rdf") instead of failing.
+        const unsigned int alias = extension_alias_format(path);
+        const unsigned int format = cfg.format != 0 ? cfg.format : alias;
+        if (format != 0 ? !OEChem::OEIsWriteable(format) : !OEChem::OEIsWriteable(path)) {
+            throw FormatError("oeio: OEChem cannot write the format of '" + path + "'");
+        }
+        if (!open_quietly_if_aliased(ofs_, path, alias)) {
             throw FileError("oeio: unable to open '" + path + "' for writing");
         }
-        if (cfg.format != 0) {
-            ofs_.SetFormat(cfg.format);
+        if (format != 0) {
+            ofs_.SetFormat(format);
         }
         if (cfg.oflavor != 0) {
             unsigned int fmt = cfg.oflavor_format ? cfg.oflavor_format
@@ -216,10 +307,9 @@ public:
         // OEWriteMolecule overloads resolve by static type, so dispatch on the
         // dynamic type. OEWriteConstMolecule preserves const-correctness (no
         // const_cast) and returns an OEWriteMolReturnCode, where Success is 0.
-        if (auto* mc = dynamic_cast<const OEChem::OEMCMolBase*>(&mol)) {
-            if (mc->NumConfs() > 0) {
-                return write_multiconformer(*mc);
-            }
+        std::optional<OEChem::OEMol> retitled;
+        if (const auto* mc = detail::mcmol_for_write(mol, retitled)) {
+            return succeeded(OEChem::OEWriteConstMolecule(ofs_, *mc));
         }
         if (auto* q = dynamic_cast<const OEChem::OEQMolBase*>(&mol)) {
             return succeeded(OEChem::OEWriteConstMolecule(ofs_, *q));
@@ -234,33 +324,6 @@ public:
 private:
     static bool succeeded(int code) {
         return code == OEChem::OEWriteMolReturnCode::Success;
-    }
-
-    /// Write an OEMCMolBase through the OEMCMolBase& overload.
-    ///
-    /// That overload writes each conformer as its own record carrying both the
-    /// molecule's and the conformer's data. This matters even for a single
-    /// conformer: reading an SDF record into an OEMol puts its SD tags on the
-    /// conformer, and the OEMolBase& overload would drop them.
-    ///
-    /// Each record takes the conformer's title. Readers give conformers their
-    /// own title, so a molecule-level SetTitle (e.g. from a transform) would not
-    /// reach the file. For a single conformer the molecule title wins: when it
-    /// differs from the conformer's, a copy with the conformer retitled is
-    /// written, leaving the caller's molecule untouched. Conformer titles fall
-    /// back to the molecule title when unset, so the copy happens only when the
-    /// two genuinely differ. A genuinely multi-conformer molecule keeps each
-    /// conformer's own title.
-    bool write_multiconformer(const OEChem::OEMCMolBase& mc) {
-        if (mc.NumConfs() == 1) {
-            const std::string title = mc.GetTitle();
-            if (title != mc.GetActive()->GetTitle()) {
-                OEChem::OEMol retitled(mc);
-                retitled.GetActive()->SetTitle(title);
-                return succeeded(OEChem::OEWriteMolecule(ofs_, retitled));
-            }
-        }
-        return succeeded(OEChem::OEWriteConstMolecule(ofs_, mc));
     }
 
     OEChem::oemolostream ofs_;

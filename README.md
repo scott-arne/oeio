@@ -9,20 +9,28 @@ Both C++ and Python interfaces are provided (via SWIG)
 
 ## Supported Formats
 
-The built-in OEChem handler supports all OEChem-native formats:
+The built-in OEChem handler opens every extension the OpenEye Toolkits read or
+write. Its list comes from OEChem's format table, so formats OEChem adds later
+open without an oeio change. Extensions match case-insensitively, and each has
+a `.gz` variant (`x.SDF.gz` opens like `x.sdf`). Common ones:
 
-| Format | Extensions                                   |
-|--------|----------------------------------------------|
-| SDF    | `.sdf`, `.sdf.gz`                            |
-| MOL    | `.mol`                                       |
-| MOL2   | `.mol2`, `.mol2.gz`                          |
-| PDB    | `.pdb`, `.pdb.gz`, `.ent`, `.ent.gz`         |
-| OEB    | `.oeb`, `.oeb.gz`, `.oez`                    |
-| SMILES | `.smi`, `.smi.gz`, `.ism`, `.can`            |
-| CSV    | `.csv`, `.csv.gz`                            |
-| XYZ    | `.xyz`, `.xyz.gz`                            |
-| CUBE   | `.cube`, `.cub`                              |
-| Other  | `.fasta`, `.cif`, `.mmcif`, `.mopac`, `.cdx` |
+| Format | Extensions | Direction |
+|--------|------------|-----------|
+| SDF / MDL Mol | `.sdf`, `.sd`, `.mol`, `.mdl` | read, write |
+| OEBinary | `.oeb`, `.oez` | read, write |
+| SMILES | `.smi`, `.ism`, `.can`, `.usm`, `.cxsmiles` | read, write |
+| MOL2 | `.mol2`, `.mol2h`, `.syb` | read, write |
+| PDB | `.pdb`, `.ent` | read, write |
+| mmCIF / CIF | `.cif`, `.mmcif` | read, write |
+| CSV, JSON, XYZ, InChI | `.csv`, `.json`, `.xyz`, `.inchi` | read, write |
+| MDL RDF, ISIS sketch | `.rdf`, `.rd`, `.skc` | read only |
+| Formula, SLN, InChIKey, MOPAC | `.mf`, `.sln`, `.inchikey`, `.mopac` | write only |
+
+Opening a read-only format for writing, or a write-only format for reading,
+raises `FormatError`, and nothing is written. OEChem names mmCIF files `.cif`
+and has no `.mmcif`, so oeio opens `.mmcif` as mmCIF. oeio's own handlers add
+Gaussian CUBE (`.cube`, `.cub`; read and write) and FCHK (`.fchk`, `.fch`; read
+only).
 
 Additional formats can be added through the plugin system (see
 [Registering Format Plugins](#registering-format-plugins)).
@@ -130,7 +138,17 @@ mol = oechem.OEMol()
 with oeio.read("big.oeb") as reader:
     while reader.read_into(mol):
         print(mol.GetTitle())
+
+# Progress: tell() is the byte position of the next record
+with oeio.read("big.sdf") as reader:
+    for mol in reader:
+        print(reader.tell())
 ```
+
+`Reader.tell()` returns the byte offset of the next record (in the
+uncompressed input for `.gz` files), or `None` for formats that do not track a
+position, such as CUBE. C++ sources expose the same value as
+`MolSource::position()`.
 
 **Writing molecules:**
 
@@ -344,6 +362,7 @@ behavior:
 | `iflavor_format` / `oflavor_format` | `unsigned int` | Format for flavor setting |
 | `iflavor` / `oflavor` | `unsigned int` | OEIFlavor/OEOFlavor value |
 | `num_threads` | `unsigned int` | Thread count (0 = single-threaded) |
+| `conf_test` (`ReaderConfig` only) | `unsigned int` | How consecutive records group into one multi-conformer molecule: `CONF_TEST_DEFAULT` (0, each record is its own molecule), `CONF_TEST_OMEGA`, `CONF_TEST_ABSOLUTE`, `CONF_TEST_ISOMERIC`, or `CONF_TEST_ABS_CANONICAL`. Applies when reading `OEMol`; `OEGraphMol` reads ignore it. |
 
 In most cases the defaults work -- format is detected from the file extension.
 

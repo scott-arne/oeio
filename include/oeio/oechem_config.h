@@ -8,7 +8,8 @@ namespace oechem {
 
 /// Conformer tests for ReaderConfig::conf_test. They select how consecutive
 /// records group into one multi-conformer molecule when reading into an OEMol,
-/// matching oemolistream::SetConfTest with the named OEChem test.
+/// matching oemolistream::SetConfTest with the named OEChem test. Reads into
+/// an OEGraphMol ignore them.
 constexpr unsigned int CONF_TEST_DEFAULT = 0;        ///< OEDefaultConfTest: every record is its own molecule.
 constexpr unsigned int CONF_TEST_OMEGA = 1;          ///< OEOmegaConfTest
 constexpr unsigned int CONF_TEST_ABSOLUTE = 2;       ///< OEAbsoluteConfTest

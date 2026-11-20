@@ -5,7 +5,9 @@
 #include <oechem.h>
 
 #include <filesystem>
+#include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace oeio {
@@ -401,6 +403,91 @@ TEST_F(OEChemHandlerTest, UnknownConfTestThrowsFormatError) {
     cfg.conf_test = 99;
     const auto* handler = FormatRegistry::instance().lookup(path);
     EXPECT_THROW(handler->make_reader(path, std::any{cfg}), FormatError);
+}
+
+TEST_F(OEChemHandlerTest, WriteToReadOnlyExtensionThrowsFormatError) {
+    // OEChem reads RDF and ISIS sketch files but cannot write them. Without a
+    // guard, oemolostream falls back to SMILES and writes into the file.
+    for (const char* name : {"out.rdf", "out.rd", "out.skc", "OUT.RDF.gz"}) {
+        const auto path = tmpdir_ / name;
+        EXPECT_THROW(oeio::write(path.string()), FormatError) << name;
+        EXPECT_FALSE(std::filesystem::exists(path)) << name;
+    }
+}
+
+TEST_F(OEChemHandlerTest, ReadFromWriteOnlyExtensionThrowsFormatError) {
+    // OEChem writes these formats but cannot read them. Without a guard,
+    // oemolistream falls back to SMILES and parses the file as SMILES.
+    for (const char* name : {"in.inchikey", "in.mf", "in.sln", "in.mf.gz"}) {
+        const auto path = tmpdir_ / name;
+        std::ofstream(path) << "CCO ethanol\n";
+        EXPECT_THROW(oeio::read(path.string()), FormatError) << name;
+    }
+}
+
+TEST_F(OEChemHandlerTest, ConfiguredFormatMustSupportTheDirection) {
+    oechem::WriterConfig wcfg;
+    wcfg.format = OEChem::OEFormat::RDF;
+    EXPECT_THROW(oeio::write((tmpdir_ / "out.sdf").string(), std::any{wcfg}), FormatError);
+
+    oechem::ReaderConfig rcfg;
+    rcfg.format = OEChem::OEFormat::MF;
+    EXPECT_THROW(oeio::read(write_temp_sdf(), std::any{rcfg}), FormatError);
+}
+
+namespace {
+std::vector<std::pair<std::string, unsigned>> titles_and_atoms(const std::string& path) {
+    std::vector<std::pair<std::string, unsigned>> out;
+    for (auto& mol : oeio::read(path)) out.emplace_back(mol.GetTitle(), mol.NumAtoms());
+    return out;
+}
+}  // namespace
+
+TEST_F(OEChemHandlerTest, MmcifExtensionReadsAsMmcif) {
+    // OEChem names mmCIF files ".cif"; ".mmcif" is not in its table.
+    const auto cif = tmpdir_ / "m.cif";
+    {
+        OEChem::OEGraphMol mol;
+        OEChem::OESmilesToMol(mol, "CCO");
+        mol.SetTitle("ethanol");
+        OEChem::oemolostream ofs;
+        ASSERT_TRUE(ofs.open(cif.string()));
+        ASSERT_TRUE(ofs.SetFormat(OEChem::OEFormat::MMCIF));
+        ASSERT_EQ(OEChem::OEWriteMolecule(ofs, mol), OEChem::OEWriteMolReturnCode::Success);
+    }
+    const auto expected = titles_and_atoms(cif.string());
+    ASSERT_EQ(expected, (std::vector<std::pair<std::string, unsigned>>{{"ethanol", 3u}}));
+
+    for (const char* name : {"m.mmcif", "M.MMCIF"}) {
+        const auto copy = tmpdir_ / name;
+        std::filesystem::copy_file(cif, copy);
+        EXPECT_EQ(titles_and_atoms(copy.string()), expected) << name;
+    }
+}
+
+TEST_F(OEChemHandlerTest, MmcifExtensionWritesMmcif) {
+    for (const char* name : {"out.mmcif", "out.mmcif.gz"}) {
+        const std::string path = (tmpdir_ / name).string();
+        {
+            auto writer = oeio::write(path);
+            OEChem::OEGraphMol mol;
+            OEChem::OESmilesToMol(mol, "CCO");
+            mol.SetTitle("ethanol");
+            EXPECT_TRUE(writer.append(mol)) << name;
+        }
+        // Read with the format set explicitly, so a SMILES file would not parse.
+        // Opening ".mmcif" directly makes OEChem warn about the extension.
+        OEChem::oemolistream ifs;
+        {
+            OESystem::OEScopedErrorLevelOverride quiet(OESystem::OEErrorLevel::Error);
+            ASSERT_TRUE(ifs.open(path)) << name;
+        }
+        ifs.SetFormat(OEChem::OEFormat::MMCIF);
+        OEChem::OEGraphMol back;
+        ASSERT_TRUE(OEChem::OEReadMolecule(ifs, back)) << name;
+        EXPECT_EQ(std::string(back.GetTitle()), "ethanol") << name;
+        EXPECT_EQ(back.NumAtoms(), 3u) << name;
+    }
 }
 
 }  // namespace test

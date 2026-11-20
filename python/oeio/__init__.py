@@ -718,7 +718,9 @@ def read(path, config=None):
 
     :param path: Path to a molecular file.
     :param config: Optional :class:`ReaderConfig` for OEChem-native formats.
-        Plugin handlers are opened by path alone and do not receive it.
+        Plugin handlers are opened by path alone and do not receive it. Its
+        ``conf_test`` applies when reading ``OEMol`` (the default);
+        ``OEGraphMol`` reads, e.g. ``as_type(oechem.OEGraphMol)``, ignore it.
     :returns: A :class:`Reader` (built-in formats) or a plugin-specific iterable.
     """
     path = str(path)
