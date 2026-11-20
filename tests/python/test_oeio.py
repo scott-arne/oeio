@@ -664,7 +664,9 @@ class TestExtensionCoverage:
     def test_formats_list_every_oechem_extension(self):
         import oeio
 
-        registered = set(next(f for f in oeio.formats() if f.name == "OEChem").extensions)
+        # Hold the FormatInfo: .extensions is a non-owning view into it.
+        info = next(f for f in oeio.formats() if f.name == "OEChem")
+        registered = set(info.extensions)
         for fmt in range(1, oechem.OEFormat_MAXFORMAT):
             for ext in oechem.OEGetFormatExtension(fmt).split(","):
                 assert f".{ext}" in registered
