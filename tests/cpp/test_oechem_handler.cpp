@@ -458,7 +458,9 @@ TEST_F(OEChemHandlerTest, MmcifExtensionReadsAsMmcif) {
     const auto expected = titles_and_atoms(cif.string());
     ASSERT_EQ(expected, (std::vector<std::pair<std::string, unsigned>>{{"ethanol", 3u}}));
 
-    for (const char* name : {"m.mmcif", "M.MMCIF"}) {
+    // Distinct stems: on a case-insensitive filesystem (macOS default)
+    // "m.mmcif" and "M.MMCIF" would be the same file.
+    for (const char* name : {"lower.mmcif", "UPPER.MMCIF"}) {
         const auto copy = tmpdir_ / name;
         std::filesystem::copy_file(cif, copy);
         EXPECT_EQ(titles_and_atoms(copy.string()), expected) << name;
