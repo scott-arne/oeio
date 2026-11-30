@@ -13,8 +13,8 @@ import warnings
 from importlib import metadata
 from pathlib import Path
 
-__version__ = "0.6.1"
-__version_info__ = (0, 6, 1)
+__version__ = "0.6.2"
+__version_info__ = (0, 6, 2)
 
 
 _OPENEYE_COMPAT_PRELOAD_PATHS: list[str] = []
@@ -562,6 +562,11 @@ from .oeio import (
     FormatRegistry,
     ReaderConfig,
     WriterConfig,
+    CONF_TEST_DEFAULT,
+    CONF_TEST_OMEGA,
+    CONF_TEST_ABSOLUTE,
+    CONF_TEST_ISOMERIC,
+    CONF_TEST_ABS_CANONICAL,
     _ReaderHandle,
     _WriterHandle,
     _open_reader,
@@ -712,7 +717,10 @@ def read(path, config=None):
         ``read_into`` or default to ``OEMol``.
 
     :param path: Path to a molecular file.
-    :param config: Optional handler-specific configuration.
+    :param config: Optional :class:`ReaderConfig` for OEChem-native formats.
+        Plugin handlers are opened by path alone and do not receive it. Its
+        ``conf_test`` applies when reading ``OEMol`` (the default);
+        ``OEGraphMol`` reads, e.g. ``as_type(oechem.OEGraphMol)``, ignore it.
     :returns: A :class:`Reader` (built-in formats) or a plugin-specific iterable.
     """
     path = str(path)
@@ -729,7 +737,8 @@ def write(path, config=None):
     C++ FormatRegistry.
 
     :param path: Path to write to.
-    :param config: Optional handler-specific configuration.
+    :param config: Optional :class:`WriterConfig` for OEChem-native formats.
+        Plugin handlers are opened by path alone and do not receive it.
     :returns: A context manager with an ``add(mol)`` method.
     """
     path = str(path)
@@ -947,4 +956,9 @@ __all__ = [
     "FormatInfo",
     "ReaderConfig",
     "WriterConfig",
+    "CONF_TEST_DEFAULT",
+    "CONF_TEST_OMEGA",
+    "CONF_TEST_ABSOLUTE",
+    "CONF_TEST_ISOMERIC",
+    "CONF_TEST_ABS_CANONICAL",
 ]

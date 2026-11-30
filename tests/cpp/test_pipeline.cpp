@@ -5,9 +5,27 @@
 #include <oechem.h>
 
 #include <filesystem>
+#include <memory>
 #include <string>
 
 namespace oeio {
+namespace test {
+namespace {
+/// Tag type for the TypedMolRange specialization below.
+struct SourceProbe {};
+}  // namespace
+}  // namespace test
+
+/// MolRange::release_source() is private, so a test cannot reach the source
+/// behind a filter() or transform() range. MolRange::as<T>() hands its source
+/// to TypedMolRange<T>; this specialization keeps it in a public member.
+template <>
+class TypedMolRange<test::SourceProbe> {
+public:
+    explicit TypedMolRange(std::unique_ptr<MolSource> s) : source(std::move(s)) {}
+    std::unique_ptr<MolSource> source;
+};
+
 namespace test {
 
 class PipelineTest : public ::testing::Test {
@@ -246,6 +264,34 @@ TEST_F(PipelineTest, PipeMultiConformerPreservesConformersOnDisk) {
     auto it = range.begin();
     ASSERT_NE(it, range.end());
     EXPECT_EQ((*it).NumConfs(), 3u);
+}
+
+TEST_F(PipelineTest, FilterAndTransformForwardPosition) {
+    std::string in_path = write_test_molecules();
+    OEChem::OEGraphMol mol;
+
+    // Reference: the plain source's position after the first two records.
+    auto plain = oeio::read(in_path).as<SourceProbe>().source;
+    ASSERT_TRUE(plain->next(mol));
+    ASSERT_TRUE(plain->next(mol));
+    const auto after_two = plain->position();
+    ASSERT_TRUE(after_two.has_value());
+
+    // The filter skips ethanol (record 1) and yields benzene (record 2).
+    auto filtered = oeio::filter(oeio::read(in_path), [](const OEChem::OEMolBase& m) {
+        return m.NumAtoms() > 3;
+    }).as<SourceProbe>().source;
+    EXPECT_EQ(filtered->position(), std::optional<std::uint64_t>{0});
+    ASSERT_TRUE(filtered->next(mol));
+    EXPECT_EQ(std::string(mol.GetTitle()), "benzene");
+    EXPECT_EQ(filtered->position(), after_two);
+
+    auto transformed = oeio::transform(oeio::read(in_path), [](OEChem::OEMolBase&) {})
+                           .as<SourceProbe>().source;
+    EXPECT_EQ(transformed->position(), std::optional<std::uint64_t>{0});
+    ASSERT_TRUE(transformed->next(mol));
+    ASSERT_TRUE(transformed->next(mol));
+    EXPECT_EQ(transformed->position(), after_two);
 }
 
 }  // namespace test

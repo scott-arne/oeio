@@ -4,7 +4,9 @@
 /// \brief Abstract base classes for molecular I/O format handling.
 
 #include <any>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -117,6 +119,14 @@ public:
     /// The default is false so that a format that has not been audited is
     /// reported as unrecoverable rather than silently assumed safe.
     virtual bool can_resynchronize() const { return false; }
+
+    /// \returns The source's position in its input (for OEChem formats,
+    ///          oemolistream::tell(): the offset of the next record in the
+    ///          uncompressed input), or std::nullopt when the format does not
+    ///          track a position.
+    ///
+    /// Not const: oemolistream::tell() is a non-const member.
+    virtual std::optional<std::uint64_t> position() { return std::nullopt; }
 
     /// Reads one record, distinguishing end-of-stream from a record failure.
     ///

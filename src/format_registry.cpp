@@ -6,6 +6,8 @@
 #include "oeio/exceptions.h"
 
 #include <algorithm>
+#include <cctype>
+#include <string>
 
 #include <oesystem.h>
 
@@ -14,6 +16,18 @@ namespace oeio {
 // ============================================================================
 // FormatRegistry
 // ============================================================================
+
+namespace {
+
+/// ASCII lowercase copy; extensions and path suffixes compare case-insensitively.
+std::string ascii_lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+    return s;
+}
+
+}  // namespace
 
 FormatRegistry& FormatRegistry::instance() {
     static FormatRegistry registry;
@@ -27,7 +41,8 @@ void FormatRegistry::register_handler(std::unique_ptr<FormatHandler> handler) {
     handlers_.push_back(std::move(handler));
     std::size_t index = handlers_.size() - 1;
 
-    for (const auto& ext : info.extensions) {
+    for (const auto& raw_ext : info.extensions) {
+        const std::string ext = ascii_lower(raw_ext);
         // Count dots to classify simple vs compound
         int dot_count = 0;
         for (char c : ext) {
@@ -79,11 +94,12 @@ void FormatRegistry::register_handler(std::unique_ptr<FormatHandler> handler) {
     cached_handler_ = nullptr;
 }
 
-const FormatHandler* FormatRegistry::lookup(const std::string& path) const {
+const FormatHandler* FormatRegistry::lookup(const std::string& raw_path) const {
     // Uses unique_lock (not shared_lock) because cache writes are not
     // thread-safe under concurrent shared access. Lookup latency is
     // nanoseconds, so exclusive locking has negligible contention impact.
     std::unique_lock lock(mutex_);
+    const std::string path = ascii_lower(raw_path);
 
     // Fast path: single-entry cache
     if (!cached_ext_.empty() &&
@@ -119,8 +135,9 @@ const FormatHandler* FormatRegistry::lookup(const std::string& path) const {
     return nullptr;
 }
 
-const FormatHandler* FormatRegistry::lookup_ext(const std::string& ext) const {
+const FormatHandler* FormatRegistry::lookup_ext(const std::string& raw_ext) const {
     std::unique_lock lock(mutex_);
+    const std::string ext = ascii_lower(raw_ext);
 
     // Fast path: single-entry cache
     if (ext == cached_ext_) {

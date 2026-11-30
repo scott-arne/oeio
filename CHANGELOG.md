@@ -5,6 +5,68 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-11-20
+
+### Added
+
+- **`Reader.tell()`** returns the reader's position in the input, or `None`
+  for formats that do not track one. For OEChem formats it is
+  `oemolistream::tell()`: the offset of the next record in the uncompressed
+  input. C++ `MolSource` gains a virtual `position()` that returns
+  `std::nullopt` by default; the sources behind `filter` and `transform`
+  forward it.
+- **Every OEChem extension opens through oeio.** The OEChem handler's
+  extension list is built from OEChem's format table (`OEGetFormatExtension`)
+  with a `.gz` variant of each, so `.sd`, `.mdl`, `.ism.gz`, `.inchi`,
+  `.json`, `.cxsmiles`, the MacroModel extensions, and the rest of OEChem's
+  formats now resolve. Formats OEChem adds later resolve without an oeio
+  change.
+- **`ReaderConfig.conf_test`** groups consecutive records into
+  multi-conformer molecules on read, like `oemolistream.SetConfTest`. Set it
+  to one of the new constants `CONF_TEST_DEFAULT` (0, every record is its own
+  molecule), `CONF_TEST_OMEGA`, `CONF_TEST_ABSOLUTE`, `CONF_TEST_ISOMERIC`, or
+  `CONF_TEST_ABS_CANONICAL`. An unknown value raises `FormatError` when the
+  reader opens. It applies when reading `OEMol`; `OEGraphMol` reads ignore
+  it. Python plugin handlers (e.g. oemaestro) do not receive configs.
+
+### Changed
+
+- **Extension lookup is case-insensitive** (`x.SDF` and `x.Sdf.GZ` resolve
+  like `x.sdf`), matching `oemolistream`.
+
+### Fixed
+
+- **`oeio.read(path, config)` and `oeio.write(path, config)` now apply the
+  config in Python.** The bindings previously opened every reader and writer
+  with an empty config, so a `ReaderConfig`/`WriterConfig` format override or
+  input/output flavor was accepted and silently ignored. Passing the wrong
+  config type (e.g. a `ReaderConfig` to `write`) now raises `TypeError`.
+  Python-registered plugin handlers (e.g. oemaestro) are still opened by path
+  alone and do not receive the config.
+- **Writing or serializing a single-conformer `OEMol` keeps its
+  conformer-level data.** Reading an SDF record into an `OEMol` puts its SD
+  tags on the conformer; the writer and `to_bytes`/`to_string` used the
+  single-record `OEMolBase&` path, which writes only molecule-level data, so
+  those tags were dropped (and an OEB round trip also lost the title).
+  Single-conformer `OEMol`s now go through the `OEMCMolBase&` path in both
+  `oeio.write` and `to_bytes`/`to_string`, which share one dispatch, carrying
+  both molecule- and conformer-level data as `OEWriteMolecule` does. The
+  molecule title still wins: when it differs from the conformer's (e.g. after
+  `SetTitle` in a transform), a retitled copy is written and the caller's
+  molecule is left unchanged.
+- **Read-only and write-only formats raise `FormatError` in the unsupported
+  direction** instead of falling back to SMILES. Writing `.rdf`, `.rd` or
+  `.skc` raises rather than writing SMILES into the file, and reading `.mf`,
+  `.sln`, `.inchikey` or `.mopac` raises rather than parsing the file as
+  SMILES. The check also covers a `ReaderConfig`/`WriterConfig` format
+  override, and runs before the writer creates the file.
+- **`.mmcif` opens as mmCIF.** OEChem's table has no `.mmcif` (it names mmCIF
+  `.cif`), so `.mmcif` files were parsed as SMILES. `.mmcif` and `.mmcif.gz`
+  now read and write `OEFormat_MMCIF`.
+- **`writer.append()` (and C++ `Writer::append`) return `True` on success.**
+  The OEChem sink compared `OEWriteMolecule`'s return code against zero, but
+  zero is `OEWriteMolReturnCode::Success`, so success reported `False`.
+
 ## [0.5.0] - 2026-07-22
 
 ### Added

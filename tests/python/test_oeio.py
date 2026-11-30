@@ -121,6 +121,200 @@ class TestWrite:
         titles = [m.GetTitle() for m in oeio.read(out_path)]
         assert titles == ["ethanol", "benzene"]
 
+    def test_append_returns_true_on_success(self, ethanol_mol, tmp_path):
+        """append() reports a successful write as True."""
+        import oeio
+
+        with oeio.write(str(tmp_path / "ok.sdf")) as writer:
+            assert writer.append(ethanol_mol) is True
+
+
+def _sd_pairs(path):
+    """Return (title, {tag: value}) for each record in ``path``, read via OEChem."""
+    with oechem.oemolistream(str(path)) as ifs:
+        return [
+            (mol.GetTitle(), {d.GetTag(): d.GetValue() for d in oechem.OEGetSDDataPairs(mol)})
+            for mol in ifs.GetOEGraphMols()
+        ]
+
+
+@pytest.fixture
+def tagged_sdf(tmp_path):
+    """Write a one-record SDF carrying the SD tag foo=bar; return the path."""
+    path = str(tmp_path / "tagged.sdf")
+    mol = oechem.OEGraphMol()
+    oechem.OESmilesToMol(mol, "CCO")
+    mol.SetTitle("ethanol")
+    oechem.OESetSDData(mol, "foo", "bar")
+    ofs = oechem.oemolostream(path)
+    oechem.OEWriteMolecule(ofs, mol)
+    ofs.close()
+    return path
+
+
+class TestWriteOEMolData:
+    """Writing a single-conformer OEMol keeps conformer-level data.
+
+    Reading an SDF into an OEMol puts each record's SD tags on the conformer,
+    not the molecule, so the writer must carry conformer data through.
+    """
+
+    @pytest.mark.parametrize("ext", ["sdf", "oeb"])
+    def test_conformer_sd_data_survives_write(self, tagged_sdf, tmp_path, ext):
+        """SD tags read onto an OEMol's conformer are written back out."""
+        import oeio
+
+        out_path = tmp_path / f"out.{ext}"
+        with oeio.write(str(out_path)) as writer:
+            for mol in oeio.read(tagged_sdf):
+                writer.append(mol)
+
+        assert _sd_pairs(out_path) == [("ethanol", {"foo": "bar"})]
+
+    def test_molecule_and_conformer_sd_data_are_both_written(self, tagged_sdf, tmp_path):
+        """A molecule-level tag added after reading is written alongside the conformer's."""
+        import oeio
+
+        out_path = tmp_path / "merged.sdf"
+        with oeio.write(str(out_path)) as writer:
+            for mol in oeio.read(tagged_sdf):
+                oechem.OESetSDData(mol, "added", "yes")
+                writer.append(mol)
+
+        assert _sd_pairs(out_path) == [("ethanol", {"foo": "bar", "added": "yes"})]
+
+    def test_molecule_title_wins_and_keeps_conformer_data(self, tagged_sdf, tmp_path):
+        """Renaming a single-conformer OEMol changes the written title without losing tags."""
+        import oeio
+
+        out_path = tmp_path / "renamed.sdf"
+        with oeio.write(str(out_path)) as writer:
+            for mol in oeio.read(tagged_sdf):
+                mol.SetTitle("renamed")
+                writer.append(mol)
+
+        assert _sd_pairs(out_path) == [("renamed", {"foo": "bar"})]
+
+    def test_renamed_write_leaves_caller_molecule_unchanged(self, tagged_sdf, tmp_path):
+        """Writing a renamed OEMol does not alter the caller's conformer title."""
+        import oeio
+
+        with oeio.write(str(tmp_path / "out.sdf")) as writer:
+            for mol in oeio.read(tagged_sdf):
+                mol.SetTitle("renamed")
+                writer.append(mol)
+                assert mol.GetActive().GetTitle() == "ethanol"
+
+
+class TestToBytesOEMolData:
+    """to_bytes keeps a single-conformer OEMol's title and conformer data, like write()."""
+
+    @pytest.mark.parametrize("fmt", ["oeb", "sdf"])
+    def test_title_and_conformer_tag_survive(self, tagged_sdf, fmt):
+        import oeio
+
+        mol = next(iter(oeio.read(tagged_sdf)))
+        data = oeio.to_bytes(mol, fmt)
+
+        back = oeio.from_bytes(data, fmt)
+        assert back.GetTitle() == "ethanol"
+        assert oechem.OEGetSDData(back.GetActive(), "foo") == "bar"
+        flat = oeio.from_bytes(data, fmt, mol_type=oechem.OEGraphMol)
+        assert (flat.GetTitle(), oechem.OEGetSDData(flat, "foo")) == ("ethanol", "bar")
+
+    @pytest.mark.parametrize("fmt", ["oeb", "sdf"])
+    def test_molecule_title_wins(self, tagged_sdf, fmt):
+        import oeio
+
+        mol = next(iter(oeio.read(tagged_sdf)))
+        mol.SetTitle("renamed")
+        back = oeio.from_bytes(oeio.to_bytes(mol, fmt), fmt, mol_type=oechem.OEGraphMol)
+        assert (back.GetTitle(), oechem.OEGetSDData(back, "foo")) == ("renamed", "bar")
+        assert mol.GetActive().GetTitle() == "ethanol"
+
+
+class TestConfig:
+    """ReaderConfig / WriterConfig passed to read() / write() take effect."""
+
+    def test_writer_config_applies_output_flavor(self, tmp_path):
+        """A WriterConfig output flavor matches oemolostream.SetFlavor output."""
+        import oeio
+
+        mol = oechem.OEGraphMol()
+        oechem.OESmilesToMol(mol, "c1ccccc1C(=O)O")
+        mol.SetTitle("benzoic_acid")
+        flavor = oechem.OEOFlavor_SMI_Kekule | oechem.OEOFlavor_SMI_Canonical
+
+        ref_path = str(tmp_path / "ref.smi")
+        ofs = oechem.oemolostream(ref_path)
+        ofs.SetFlavor(oechem.OEFormat_SMI, flavor)
+        oechem.OEWriteMolecule(ofs, mol)
+        ofs.close()
+
+        cfg = oeio.WriterConfig()
+        cfg.oflavor_format = oechem.OEFormat_SMI
+        cfg.oflavor = flavor
+        out_path = str(tmp_path / "out.smi")
+        with oeio.write(out_path, cfg) as writer:
+            writer.append(mol)
+
+        with open(out_path) as out, open(ref_path) as ref:
+            assert out.read() == ref.read()
+
+    def test_writer_config_format_overrides_extension(self, ethanol_mol, tmp_path):
+        """WriterConfig.format writes that format regardless of the file extension."""
+        import oeio
+
+        cfg = oeio.WriterConfig()
+        cfg.format = oechem.OEFormat_SDF
+        out_path = tmp_path / "out.smi"
+        with oeio.write(str(out_path), cfg) as writer:
+            writer.append(ethanol_mol)
+
+        assert out_path.read_text().rstrip().endswith("$$$$")
+
+    def test_reader_config_applies_input_flavor(self, tmp_path):
+        """A ReaderConfig input flavor changes what is read (PDB alternate locations)."""
+        import oeio
+
+        pdb_path = tmp_path / "altloc.pdb"
+        pdb_path.write_text(
+            "HETATM    1  C1 ALIG A   1       0.000   0.000   0.000  0.50 10.00           C\n"
+            "HETATM    2  C1 BLIG A   1       0.500   0.000   0.000  0.50 10.00           C\n"
+            "HETATM    3  O1  LIG A   1       1.400   0.000   0.000  1.00 10.00           O\n"
+            "END\n"
+        )
+
+        cfg = oeio.ReaderConfig()
+        cfg.iflavor_format = oechem.OEFormat_PDB
+        cfg.iflavor = oechem.OEIFlavor_PDB_Default | oechem.OEIFlavor_PDB_ALTLOC
+
+        default_atoms = [mol.NumAtoms() for mol in oeio.read(str(pdb_path))]
+        altloc_atoms = [mol.NumAtoms() for mol in oeio.read(str(pdb_path), cfg)]
+        assert default_atoms == [2]
+        assert altloc_atoms == [3]
+
+    def test_reader_config_format_overrides_extension(self, tagged_sdf, tmp_path):
+        """ReaderConfig.format reads that format regardless of the file extension."""
+        import shutil
+
+        import oeio
+
+        misnamed = tmp_path / "actually_sdf.smi"
+        shutil.copy(tagged_sdf, misnamed)
+
+        cfg = oeio.ReaderConfig()
+        cfg.format = oechem.OEFormat_SDF
+        titles = [mol.GetTitle() for mol in oeio.read(str(misnamed), cfg)]
+        assert titles == ["ethanol"]
+
+    def test_write_rejects_reader_config(self, tmp_path):
+        """Passing a ReaderConfig to write() is a TypeError, not silently ignored."""
+        import oeio
+
+        with pytest.raises(TypeError):
+            oeio.write(str(tmp_path / "out.sdf"), oeio.ReaderConfig())
+
 
 class TestFilter:
     """Test oeio.filter() molecule filtering."""
@@ -251,14 +445,14 @@ class TestVersion:
         import oeio
 
         assert hasattr(oeio, "__version__")
-        assert oeio.__version__ == "0.6.1"
+        assert oeio.__version__ == "0.6.2"
 
     def test_version_info(self):
         """__version_info__ matches __version__."""
         import oeio
 
         assert hasattr(oeio, "__version_info__")
-        assert oeio.__version_info__ == (0, 6, 1)
+        assert oeio.__version_info__ == (0, 6, 2)
 
 
 class TestReaderContextManager:
@@ -453,3 +647,179 @@ class TestExceptions:
 
         with pytest.raises(RuntimeError):
             oeio.write(str(tmp_path / "bad.xyzzy"))
+
+
+class TestReaderTell:
+    """Reader.tell() reports the reader's position in the input."""
+
+    def test_tell_starts_at_zero(self, sdf_file):
+        import oeio
+
+        with oeio.read(sdf_file) as reader:
+            assert reader.tell() == 0
+
+    def test_tell_reaches_end_of_file(self, sdf_file):
+        import os
+
+        import oeio
+
+        positions = []
+        with oeio.read(sdf_file) as reader:
+            for _ in reader:
+                positions.append(reader.tell())
+        assert len(positions) == 2
+        assert 0 < positions[0] < positions[1] == os.path.getsize(sdf_file)
+
+    def test_tell_is_none_without_position(self, cube_file):
+        import oeio
+
+        with oeio.read(cube_file) as reader:
+            assert reader.tell() is None
+
+    def test_tell_on_closed_reader_raises(self, sdf_file):
+        import oeio
+
+        reader = oeio.read(sdf_file)
+        reader.close()
+        with pytest.raises(ValueError):
+            reader.tell()
+
+
+class TestExtensionCoverage:
+    """Every OEChem extension, in any case, opens through oeio."""
+
+    def test_formats_list_every_oechem_extension(self):
+        import oeio
+
+        # Hold the FormatInfo: .extensions is a non-owning view into it.
+        info = next(f for f in oeio.formats() if f.name == "OEChem")
+        registered = set(info.extensions)
+        for fmt in range(1, oechem.OEFormat_MAXFORMAT):
+            for ext in oechem.OEGetFormatExtension(fmt).split(","):
+                assert f".{ext}" in registered
+                assert f".{ext}.gz" in registered
+
+    def test_read_sd_extension(self, sdf_file, tmp_path):
+        import shutil
+
+        import oeio
+
+        path = tmp_path / "copy.sd"
+        shutil.copy(sdf_file, path)
+        assert [m.GetTitle() for m in oeio.read(str(path))] == ["ethanol", "benzene"]
+
+    def test_read_uppercase_extension(self, sdf_file, tmp_path):
+        import shutil
+
+        import oeio
+
+        path = tmp_path / "COPY.SDF"
+        shutil.copy(sdf_file, path)
+        assert [m.GetTitle() for m in oeio.read(str(path))] == ["ethanol", "benzene"]
+
+    @pytest.mark.parametrize("name", ["out.rdf", "out.rd", "out.skc", "OUT.RDF.gz"])
+    def test_write_read_only_extension_raises_format_error(self, tmp_path, name):
+        """OEChem cannot write RDF or ISIS sketch files; nothing is written."""
+        import oeio
+
+        path = tmp_path / name
+        with pytest.raises(oeio.FormatError):
+            oeio.write(str(path))
+        assert not path.exists()
+
+    @pytest.mark.parametrize("name", ["in.inchikey", "in.mf", "in.sln", "in.mf.gz"])
+    def test_read_write_only_extension_raises_format_error(self, tmp_path, name):
+        """OEChem cannot read these formats; they must not parse as SMILES."""
+        import oeio
+
+        path = tmp_path / name
+        path.write_text("CCO ethanol\n")
+        with pytest.raises(oeio.FormatError):
+            oeio.read(str(path))
+
+    def test_mmcif_reads_like_cif(self, tmp_path, capfd):
+        """A .mmcif copy of an mmCIF file reads like OEChem's own .cif name, quietly."""
+        import shutil
+
+        import oeio
+
+        cif = tmp_path / "m.cif"
+        mol = oechem.OEGraphMol()
+        oechem.OESmilesToMol(mol, "CCO")
+        mol.SetTitle("ethanol")
+        ofs = oechem.oemolostream()
+        assert ofs.open(str(cif))
+        assert ofs.SetFormat(oechem.OEFormat_MMCIF)
+        assert oechem.OEWriteMolecule(ofs, mol) == oechem.OEWriteMolReturnCode_Success
+        ofs.close()
+        expected = [(m.GetTitle(), m.NumAtoms()) for m in oeio.read(str(cif))]
+        assert expected == [("ethanol", 3)]
+
+        mmcif = tmp_path / "m.mmcif"
+        shutil.copy(cif, mmcif)
+        capfd.readouterr()
+        assert [(m.GetTitle(), m.NumAtoms()) for m in oeio.read(str(mmcif))] == expected
+        assert "Warning" not in capfd.readouterr().err
+
+    @pytest.mark.parametrize("name", ["out.mmcif", "OUT.MMCIF.gz"])
+    def test_mmcif_writes_mmcif(self, ethanol_mol, tmp_path, name):
+        """Writing .mmcif produces mmCIF, not the SMILES fallback."""
+        import oeio
+
+        path = str(tmp_path / name)
+        ethanol_mol.SetTitle("ethanol")
+        with oeio.write(path) as writer:
+            assert writer.append(ethanol_mol)
+
+        ifs = oechem.oemolistream()
+        assert ifs.open(path)
+        ifs.SetFormat(oechem.OEFormat_MMCIF)
+        assert [(m.GetTitle(), m.NumAtoms()) for m in ifs.GetOEGraphMols()] == [("ethanol", 3)]
+        assert [(m.GetTitle(), m.NumAtoms()) for m in oeio.read(path)] == [("ethanol", 3)]
+
+
+def _two_conformer_sdf(path):
+    """Two SDF records of one ethanol (same title) followed by methane."""
+    ethanol = oechem.OEMol()
+    oechem.OESmilesToMol(ethanol, "CCO")
+    ethanol.SetTitle("ethanol")
+    ethanol.NewConf(ethanol.GetActive())
+    methane = oechem.OEGraphMol()
+    oechem.OESmilesToMol(methane, "C")
+    methane.SetTitle("methane")
+    ofs = oechem.oemolostream(str(path))
+    oechem.OEWriteMolecule(ofs, ethanol)
+    oechem.OEWriteMolecule(ofs, methane)
+    ofs.close()
+    return str(path)
+
+
+class TestConfTest:
+    """ReaderConfig.conf_test groups consecutive records into conformers."""
+
+    @pytest.mark.parametrize("name", [
+        "CONF_TEST_OMEGA", "CONF_TEST_ABSOLUTE", "CONF_TEST_ISOMERIC", "CONF_TEST_ABS_CANONICAL",
+    ])
+    def test_conf_test_merges_consecutive_records(self, tmp_path, name):
+        import oeio
+
+        cfg = oeio.ReaderConfig()
+        cfg.conf_test = getattr(oeio, name)
+        mols = list(oeio.read(_two_conformer_sdf(tmp_path / "confs.sdf"), cfg))
+        assert [(m.GetTitle(), m.NumConfs()) for m in mols] == [("ethanol", 2), ("methane", 1)]
+
+    def test_default_conf_test_keeps_records_separate(self, tmp_path):
+        import oeio
+
+        cfg = oeio.ReaderConfig()
+        assert cfg.conf_test == oeio.CONF_TEST_DEFAULT == 0
+        mols = list(oeio.read(_two_conformer_sdf(tmp_path / "confs.sdf"), cfg))
+        assert [m.NumConfs() for m in mols] == [1, 1, 1]
+
+    def test_unknown_conf_test_raises_format_error(self, tmp_path):
+        import oeio
+
+        cfg = oeio.ReaderConfig()
+        cfg.conf_test = 99
+        with pytest.raises(oeio.FormatError):
+            oeio.read(_two_conformer_sdf(tmp_path / "confs.sdf"), cfg)

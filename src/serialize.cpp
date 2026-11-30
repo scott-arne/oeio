@@ -3,11 +3,19 @@
 
 #include "oeio/serialize.h"
 
+#include <optional>
 #include <vector>
 
 #include "oeio/exceptions.h"
 
 namespace oeio {
+
+namespace detail {
+// Defined in oechem_handler.cpp, which documents it. OEChemMolSink::write uses
+// it too, so files and byte payloads carry the same data.
+const OEChem::OEMCMolBase* mcmol_for_write(const OEChem::OEMolBase& mol,
+                                           std::optional<OEChem::OEMol>& retitled);
+}  // namespace detail
 
 namespace {
 
@@ -21,10 +29,12 @@ unsigned in_flavor(unsigned fmt, unsigned flavor) {
     return flavor != 0 ? flavor : OEChem::OEGetDefaultIFlavor(fmt);
 }
 
-/// Guarded write dispatch mirroring OEChemMolSink::write: only genuinely
-/// multi-conformer molecules go through the OEMCMolBase overload (per-conformer
-/// records); single-conformer molecules use the OEMolBase overload so
-/// molecule-level title/SD data survives; queries use the OEQMolBase overload.
+/// Write dispatch shared with OEChemMolSink::write through
+/// detail::mcmol_for_write: an OEMCMolBase with conformers (single or multiple)
+/// goes through the OEMCMolBase overload, so conformer-level SD data and the
+/// title survive, with the molecule title winning for a single conformer.
+/// Everything else, queries included, goes through the OEMolBase overload;
+/// OEWriteMolToString has no OEQMolBase overload.
 /// NOTE: the installed OpenEye 2025.2.3 flavor overload REQUIRES the gzip arg
 /// (OEWriteMolToString(fmt, flavor, gzip, mol)); there is no (fmt, flavor, mol)
 /// overload — so gzip is threaded through from the start (text callers pass
@@ -32,13 +42,10 @@ unsigned in_flavor(unsigned fmt, unsigned flavor) {
 std::string write_dispatch(const OEChem::OEMolBase& mol, unsigned fmt,
                            unsigned flavor, bool gzip) {
     const unsigned fl = out_flavor(fmt, flavor);
-    if (auto* mc = dynamic_cast<const OEChem::OEMCMolBase*>(&mol)) {
-        if (mc->NumConfs() > 1) {
-            return OEChem::OEWriteMolToString(fmt, fl, gzip, *mc);
-        }
+    std::optional<OEChem::OEMol> retitled;
+    if (const auto* mc = detail::mcmol_for_write(mol, retitled)) {
+        return OEChem::OEWriteMolToString(fmt, fl, gzip, *mc);
     }
-    // OEQMolBase and single-conformer molecules both route here; OEQMol is an
-    // OEMolBase and serializes via this overload.
     return OEChem::OEWriteMolToString(fmt, fl, gzip, mol);
 }
 
