@@ -713,8 +713,7 @@ TEST(Roundtrip, CompndUnsafeSynonymStaysOutOfCompnd) {
 /// name, a last name ending in ';') splits when COMPND is parsed back. An
 /// unedited COMPND keeps the block's values even when another edit forces
 /// the bridge's second pass.
-TEST(Roundtrip, UneditedCompndKeepsUndelimitableValues) {
-    const std::string source = std::string(R"(data_t
+constexpr const char* UNDELIMITABLE_COMPND = R"(data_t
 _struct.title 'A TITLE'
 _entity.id 1
 _entity.type polymer
@@ -728,8 +727,11 @@ _entity_name_com.name
 _entity_poly.entity_id 1
 _entity_poly.type 'polypeptide(L)'
 _entity_poly.pdbx_strand_id A
-)") + oeio::test::MINIMAL_ATOMS;
-    const Structure s = MmcifDocument(source, "t").read_block(0);
+)";
+
+TEST(Roundtrip, UneditedCompndKeepsUndelimitableValues) {
+    const Structure s =
+        MmcifDocument(std::string(UNDELIMITABLE_COMPND) + oeio::test::MINIMAL_ATOMS, "t").read_block(0);
     ASSERT_FALSE(s.entities.empty());
     const std::string text = written_after_pairs_pass(s);
     const Structure back = MmcifDocument(text, "w").read_block(0);
@@ -748,8 +750,7 @@ _entity_poly.pdbx_strand_id A
 
 /// The SOURCE counterpart: a SOURCE-mapped value holding
 /// "; EXPRESSION_SYSTEM: " keeps the block's value while SOURCE is unedited.
-TEST(Roundtrip, UneditedSourceKeepsUndelimitableValues) {
-    const std::string source = std::string(R"(data_t
+constexpr const char* UNDELIMITABLE_SOURCE = R"(data_t
 _entity.id 1
 _entity.type polymer
 _entity.src_method man
@@ -760,17 +761,27 @@ _entity_poly.pdbx_strand_id A
 _entity_src_gen.entity_id 1
 _entity_src_gen.pdbx_src_id 1
 _entity_src_gen.pdbx_gene_src_scientific_name 'HOMO SAPIENS; EXPRESSION_SYSTEM: X'
-)") + oeio::test::MINIMAL_ATOMS;
-    const Structure s = MmcifDocument(source, "t").read_block(0);
-    ASSERT_FALSE(s.entities.empty());
-    const std::string text = written_after_pairs_pass(s);
+)";
+
+/// Scientific names of entity 1's `_entity_src_gen` rows in \p text as oeio's
+/// mmCIF writer printed them.
+std::vector<std::string> written_scientific_names(const std::string& text) {
     const gemmi::cif::Document doc = gemmi::cif::read_memory(text.data(), text.size(), "w");
     gemmi::cif::Block block = doc.blocks.at(0);
     std::vector<std::string> names;
     for (const auto& row : block.find("_entity_src_gen.", {"entity_id", "pdbx_gene_src_scientific_name"})) {
         if (row[0] == "1") names.push_back(row[1]);
     }
-    EXPECT_EQ(names, (std::vector<std::string>{"'HOMO SAPIENS; EXPRESSION_SYSTEM: X'"})) << text;
+    return names;
+}
+
+TEST(Roundtrip, UneditedSourceKeepsUndelimitableValues) {
+    const Structure s =
+        MmcifDocument(std::string(UNDELIMITABLE_SOURCE) + oeio::test::MINIMAL_ATOMS, "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    const std::string text = written_after_pairs_pass(s);
+    EXPECT_EQ(written_scientific_names(text), (std::vector<std::string>{"'HOMO SAPIENS; EXPRESSION_SYSTEM: X'"}))
+        << text;
     const Structure back = MmcifDocument(text, "w").read_block(0);
     ASSERT_FALSE(back.entities.empty()) << text;
     EXPECT_EQ(back.entities[0].source, s.entities[0].source) << text;
@@ -833,6 +844,114 @@ TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {
     EXPECT_EQ(written_name_rows(text), (std::vector<std::string>{"'FIRST NAME'", "'SECOND NAME'"})) << text;
     EXPECT_EQ(record_lines(back, "COMPND"), compnd) << text;
     EXPECT_EQ(record_lines(back, "SOURCE"), source) << text;
+}
+
+/// \p s through OEMol and back, with \p added appended to the molecule's
+/// \p tag (COMPND or SOURCE) records: each string is one continuation line's
+/// text, numbered after the family's existing lines. This edits that family
+/// alone and forces the bridge's second pass.
+Structure after_family_extended(const Structure& s, const std::string& tag, const std::vector<std::string>& added) {
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        pairs.emplace_back(p->GetTag(), p->GetValue());
+    }
+    std::size_t last = pairs.size(), count = 0;
+    for (std::size_t i = 0; i < pairs.size(); ++i) {
+        if (pairs[i].first.substr(0, pairs[i].first.find_last_not_of(' ') + 1) != tag) continue;
+        last = i;
+        ++count;
+    }
+    std::vector<std::pair<std::string, std::string>> lines;
+    for (const std::string& text : added) {
+        ++count;
+        lines.emplace_back(tag, count == 1 ? "    " + text : " " + rjust(std::to_string(count), 3) + " " + text);
+    }
+    if (last == pairs.size()) {
+        pairs.insert(pairs.end(), lines.begin(), lines.end());
+    } else {
+        // The family's last token now has a successor, so it takes the ';'.
+        std::string& value = pairs[last].second;
+        value = value.substr(0, value.find_last_not_of(' ') + 1) + ";";
+        pairs.insert(pairs.begin() + static_cast<std::ptrdiff_t>(last) + 1, lines.begin(), lines.end());
+    }
+    OEChem::OEClearPDBData(mol);
+    for (const auto& [t, value] : pairs) OEChem::OEAddPDBData(mol, t, value);
+    return from_oemol(mol);
+}
+
+const Entity* entity_with_id(const Structure& s, const std::string& id) {
+    for (const Entity& e : s.entities) {
+        if (e.id == id) return &e;
+    }
+    return nullptr;
+}
+
+/// An edited COMPND that adds an entity edits only COMPND: the unedited
+/// SOURCE keeps the block's values for the entities the block had, and
+/// renders no block for the new one.
+TEST(Roundtrip, UneditedSourceKeepsValuesWhenCompndAddsAnEntity) {
+    const Structure s =
+        MmcifDocument(std::string(UNDELIMITABLE_SOURCE) + oeio::test::MINIMAL_ATOMS, "t").read_block(0);
+    ASSERT_EQ(entity_with_id(s, "3"), nullptr);
+    const Structure t = after_family_extended(s, "COMPND", {"MOL_ID: 3;", "MOLECULE: NEW PART"});
+    const Entity* added = entity_with_id(t, "3");
+    ASSERT_NE(added, nullptr);
+    EXPECT_EQ(added->compnd, (std::vector<SpecToken>{{"MOLECULE", "NEW PART"}}));
+    EXPECT_TRUE(added->source.empty());
+    const Entity* kept = entity_with_id(t, "1");
+    ASSERT_NE(kept, nullptr);
+    EXPECT_EQ(kept->source, s.entities[0].source);
+    EXPECT_EQ(record_lines(t, "SOURCE"), record_lines(s, "SOURCE"));
+    EXPECT_TRUE(passthrough_records(t, "SOURCE").empty());
+
+    const std::string text = write_blocks({{t, "edited"}});
+    EXPECT_EQ(written_scientific_names(text), (std::vector<std::string>{"'HOMO SAPIENS; EXPRESSION_SYSTEM: X'"}))
+        << text;
+}
+
+/// The reverse: an edited SOURCE that adds an entity leaves the unedited
+/// COMPND with the block's values, and COMPND renders no block for the new
+/// entity.
+TEST(Roundtrip, UneditedCompndKeepsValuesWhenSourceAddsAnEntity) {
+    const Structure s =
+        MmcifDocument(std::string(UNDELIMITABLE_COMPND) + oeio::test::MINIMAL_ATOMS, "t").read_block(0);
+    ASSERT_EQ(entity_with_id(s, "3"), nullptr);
+    ASSERT_TRUE(record_lines(s, "SOURCE").empty());
+    const Structure t = after_family_extended(s, "SOURCE", {"MOL_ID: 3;", "ORGANISM_SCIENTIFIC: MUS MUSCULUS"});
+    const Entity* added = entity_with_id(t, "3");
+    ASSERT_NE(added, nullptr);
+    EXPECT_EQ(added->source, (std::vector<SpecToken>{{"ORGANISM_SCIENTIFIC", "MUS MUSCULUS"}}));
+    EXPECT_TRUE(added->compnd.empty());
+    const Entity* kept = entity_with_id(t, "1");
+    ASSERT_NE(kept, nullptr);
+    EXPECT_EQ(kept->description, "TEST PROTEIN; EC: 1.1.1.1");
+    EXPECT_EQ(kept->compnd, s.entities[0].compnd);
+    EXPECT_EQ(kept->strand_ids, s.entities[0].strand_ids);
+    EXPECT_EQ(record_lines(t, "COMPND"), record_lines(s, "COMPND"));
+    EXPECT_TRUE(passthrough_records(t, "COMPND").empty());
+
+    const std::string text = write_blocks({{t, "edited"}});
+    EXPECT_EQ(written_name_rows(text), (std::vector<std::string>{"'FIRST; EC: 2.2.2.2'", "'SECOND NAME;'"}))
+        << text;
+}
+
+/// A passthrough family whose text names an entity the block lacks can
+/// decode on the pairs pass, which creates that entity. The block has no
+/// typed value for it, so the family keeps what the pass parsed and renders
+/// its records once, not typed and passed through both.
+TEST(Roundtrip, UneditedPassthroughFamilyNamingANewEntityRendersOnce) {
+    Structure s = MmcifDocument(two_name_rows("'SECOND NAME'"), "t").read_block(0);
+    ASSERT_EQ(entity_with_id(s, "3"), nullptr);
+    s.extra_pdb_records = {{"SOURCE", "    MOL_ID: 3;"}, {"SOURCE", "   2 ORGANISM_SCIENTIFIC: MUS MUSCULUS"}};
+    const std::vector<std::string> source = record_lines(s, "SOURCE");
+    ASSERT_EQ(source.size(), 2u);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const Structure t = from_oemol(mol);
+    EXPECT_EQ(record_lines(t, "SOURCE"), source);
 }
 
 /// FORMUL numbers a program chose, not the wwPDB numbering (EDO would be 2).

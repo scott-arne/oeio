@@ -400,11 +400,16 @@ std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, c
 /// exactly those read_compnd_source writes (tokens, CHAIN lists, the
 /// `_entity_name_com` rows), plus the polymer descriptions pass 2 cleared
 /// because MOLECULE carries them, plus the family's passthrough records.
-/// \p s and \p block hold the same entities in the same order.
+///
+/// Entities are matched by id. An entity the block lacks came from the other,
+/// edited family and keeps what pass 2 gave it; the caller ensures this
+/// family gave it no tokens, so the family renders no block for it.
 void restore_family(Structure& s, const Structure& block, bool is_compnd) {
-    for (std::size_t i = 0; i < s.entities.size(); ++i) {
-        Entity& e = s.entities[i];
-        const Entity& b = block.entities[i];
+    for (Entity& e : s.entities) {
+        const auto it = std::find_if(block.entities.begin(), block.entities.end(),
+                                     [&e](const Entity& b) { return b.id == e.id; });
+        if (it == block.entities.end()) continue;
+        const Entity& b = *it;
         if (!is_compnd) {
             e.source = b.source;
             continue;
@@ -1113,12 +1118,21 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
             if (is_polymer_entity(e)) e.strand_ids = atom_chains(s, e.id);
         }
         from_pdb_records(pairs, s);
-        // Pairs that created entities edited the families that list them.
-        const bool same_entities = std::equal(s.entities.begin(), s.entities.end(), block.entities.begin(),
-                                              block.entities.end(),
-                                              [](const Entity& a, const Entity& b) { return a.id == b.id; });
-        if (keep_compnd && same_entities) restore_family(s, block, true);
-        if (keep_source && same_entities) restore_family(s, block, false);
+        // Entities the block lacks come from what pass 2 edited (the other
+        // family, SEQRES) and keep their values. An unedited family gives one
+        // of them tokens only by decoding passthrough text the block held;
+        // the block has no typed value to restore over that, and restoring
+        // its passthrough as well would render the family twice, so such a
+        // family keeps what pass 2 parsed.
+        const auto restorable = [&s, &block](bool is_compnd) {
+            return std::none_of(s.entities.begin(), s.entities.end(), [&block, is_compnd](const Entity& e) {
+                return !(is_compnd ? e.compnd : e.source).empty() &&
+                       std::none_of(block.entities.begin(), block.entities.end(),
+                                    [&e](const Entity& b) { return b.id == e.id; });
+            });
+        };
+        if (keep_compnd && restorable(true)) restore_family(s, block, true);
+        if (keep_source && restorable(false)) restore_family(s, block, false);
     }
 
     if (stale) drop_derived_entity_records(s);
