@@ -22,8 +22,8 @@
 ### Build & test commands (from `project_oeio_build` memory)
 
 ```bash
-PY=/Users/johnss51/Applications/micromamba/envs/main/bin/python
-OE=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2025.2.3/macOS-13.7-clang++15-universal
+PY=python
+OE=<openeye-root>
 # Configure (first time, or after CMakeLists changes):
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOEIO_BUILD_TESTS=ON -DOEIO_BUILD_PYTHON=ON \
   -DOPENEYE_ROOT=$OE -DOPENEYE_INCLUDE_DIR=$OE/include -DPython3_EXECUTABLE=$PY

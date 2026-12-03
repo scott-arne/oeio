@@ -28,11 +28,11 @@
 ## Task 1: FindOpenEye.cmake — Windows library suffix branch
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake:99-106`
+- Modify: `../cmake-openeye/FindOpenEye.cmake:99-106`
 
 - [ ] **Step 1.1: Read current suffix block**
 
-Run: `sed -n '99,106p' /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`
+Run: `sed -n '99,106p' ../cmake-openeye/FindOpenEye.cmake`
 
 Expected output:
 ```
@@ -48,7 +48,7 @@ if(OPENEYE_USE_SHARED)
 
 - [ ] **Step 1.2: Replace with Windows-aware version**
 
-Apply Edit to `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`:
+Apply Edit to `../cmake-openeye/FindOpenEye.cmake`:
 
 old_string:
 ```cmake
@@ -83,13 +83,13 @@ endif()
 
 - [ ] **Step 1.3: Verify change compiles in CMake-script mode**
 
-Run: `cmake -P /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake 2>&1 | head -5`
+Run: `cmake -P ../cmake-openeye/FindOpenEye.cmake 2>&1 | head -5`
 Expected: No CMake parse errors (may warn about missing OpenEye paths — that's fine).
 
 - [ ] **Step 1.4: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git add FindOpenEye.cmake
 git commit -m "feat: add Windows .lib suffix branch in FindOpenEye"
 ```
@@ -99,17 +99,17 @@ git commit -m "feat: add Windows .lib suffix branch in FindOpenEye"
 ## Task 2: FindOpenEye.cmake — POSIX-only versioned library glob
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake:111-123`
+- Modify: `../cmake-openeye/FindOpenEye.cmake:111-123`
 
 - [ ] **Step 2.1: Read current macro**
 
-Run: `sed -n '111,140p' /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`
+Run: `sed -n '111,140p' ../cmake-openeye/FindOpenEye.cmake`
 
 Expected: the `find_openeye_library` macro with APPLE/else glob branches.
 
 - [ ] **Step 2.2: Make versioned-glob branch POSIX-only**
 
-Apply Edit to `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`:
+Apply Edit to `../cmake-openeye/FindOpenEye.cmake`:
 
 old_string:
 ```cmake
@@ -151,13 +151,13 @@ macro(find_openeye_library VAR_NAME LIB_NAME)
 
 - [ ] **Step 2.3: Verify file parses**
 
-Run: `cmake -P /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake 2>&1 | head -5`
+Run: `cmake -P ../cmake-openeye/FindOpenEye.cmake 2>&1 | head -5`
 Expected: no parse errors.
 
 - [ ] **Step 2.4: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git add FindOpenEye.cmake
 git commit -m "feat: skip versioned-lib glob on Windows (SDK uses unversioned names)"
 ```
@@ -167,11 +167,11 @@ git commit -m "feat: skip versioned-lib glob on Windows (SDK uses unversioned na
 ## Task 3: FindOpenEye.cmake — POSIX-only zstd glob
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake:174-178`
+- Modify: `../cmake-openeye/FindOpenEye.cmake:174-178`
 
 - [ ] **Step 3.1: Read current zstd block**
 
-Run: `sed -n '174,180p' /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`
+Run: `sed -n '174,180p' ../cmake-openeye/FindOpenEye.cmake`
 
 Expected:
 ```
@@ -183,7 +183,7 @@ if(OPENEYE_LIB_DIR AND OPENEYE_USE_SHARED)
 
 - [ ] **Step 3.2: Guard with NOT WIN32**
 
-Apply Edit to `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`:
+Apply Edit to `../cmake-openeye/FindOpenEye.cmake`:
 
 old_string:
 ```cmake
@@ -212,7 +212,7 @@ endif()
 - [ ] **Step 3.3: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git add FindOpenEye.cmake
 git commit -m "feat: skip versioned zstd glob on Windows"
 ```
@@ -222,11 +222,11 @@ git commit -m "feat: skip versioned zstd glob on Windows"
 ## Task 4: FindOpenEye.cmake — Accept OPENEYE_RUNTIME_LIB_DIR cache variable
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake:68-69`
+- Modify: `../cmake-openeye/FindOpenEye.cmake:68-69`
 
 - [ ] **Step 4.1: Read current cache-variable declarations**
 
-Run: `sed -n '67,73p' /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`
+Run: `sed -n '67,73p' ../cmake-openeye/FindOpenEye.cmake`
 
 Expected:
 ```
@@ -236,7 +236,7 @@ set(OPENEYE_LIB_DIR "" CACHE PATH "Override OpenEye library directory (e.g., fro
 
 - [ ] **Step 4.2: Add OPENEYE_RUNTIME_LIB_DIR declaration**
 
-Apply Edit to `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake`:
+Apply Edit to `../cmake-openeye/FindOpenEye.cmake`:
 
 old_string:
 ```cmake
@@ -258,7 +258,7 @@ endif()
 - [ ] **Step 4.3: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git add FindOpenEye.cmake
 git commit -m "feat: add OPENEYE_RUNTIME_LIB_DIR cache variable"
 ```
@@ -268,18 +268,18 @@ git commit -m "feat: add OPENEYE_RUNTIME_LIB_DIR cache variable"
 ## Task 5: FindOpenEyePython.cmake — Set OPENEYE_RUNTIME_LIB_DIR instead of overriding OPENEYE_LIB_DIR
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEyePython.cmake:113-115`
-- Modify: `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEyePython.cmake:6,17`
+- Modify: `../cmake-openeye/FindOpenEyePython.cmake:113-115`
+- Modify: `../cmake-openeye/FindOpenEyePython.cmake:6,17`
 
 - [ ] **Step 5.1: Update header comment block**
 
-Run: `sed -n '5,18p' /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEyePython.cmake`
+Run: `sed -n '5,18p' ../cmake-openeye/FindOpenEyePython.cmake`
 
 Expected: comment lines referencing `OPENEYE_LIB_DIR` as the FindOpenEye consumption point.
 
 - [ ] **Step 5.2: Update header comments to new variable name**
 
-Apply Edit to `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEyePython.cmake`:
+Apply Edit to `../cmake-openeye/FindOpenEyePython.cmake`:
 
 old_string:
 ```cmake
@@ -298,7 +298,7 @@ new_string:
 
 - [ ] **Step 5.3: Update OPENEYE_LIB_DIR assignment to OPENEYE_RUNTIME_LIB_DIR**
 
-Run: `sed -n '112,116p' /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEyePython.cmake`
+Run: `sed -n '112,116p' ../cmake-openeye/FindOpenEyePython.cmake`
 
 Expected:
 ```
@@ -332,15 +332,15 @@ set(OPENEYE_TOOLKITS_VERSION "${_OE_MARKETING_VERSION}" CACHE STRING "OpenEye to
 
 - [ ] **Step 5.4: Verify parse**
 
-Run: `cmake -P /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEyePython.cmake 2>&1 | head -5`
+Run: `cmake -P ../cmake-openeye/FindOpenEyePython.cmake 2>&1 | head -5`
 Expected: no parse errors. Module will emit a "Python3_EXECUTABLE not set" fatal error — that's fine, script mode can't do find_package(Python3).
 
-If the fatal error above prevents parsing, run instead: `cmake -E cmake_echo_color --normal "$(head -c 1 /Users/johnss51/Development/cpp/cmake-openeye/FindOpenEyePython.cmake)"` (just confirms file is present and readable).
+If the fatal error above prevents parsing, run instead: `cmake -E cmake_echo_color --normal "$(head -c 1 ../cmake-openeye/FindOpenEyePython.cmake)"` (just confirms file is present and readable).
 
 - [ ] **Step 5.5: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git add FindOpenEyePython.cmake
 git commit -m "feat: expose OPENEYE_RUNTIME_LIB_DIR from openeye-toolkits probe
 
@@ -354,11 +354,11 @@ now exposed as OPENEYE_RUNTIME_LIB_DIR for use by OpenEyeSWIG RPATH."
 ## Task 6: OpenEyeSWIG.cmake — RPATH source and explicit Windows branch
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/cmake-openeye/OpenEyeSWIG.cmake:186-210`
+- Modify: `../cmake-openeye/OpenEyeSWIG.cmake:186-210`
 
 - [ ] **Step 6.1: Read current RPATH block**
 
-Run: `sed -n '185,215p' /Users/johnss51/Development/cpp/cmake-openeye/OpenEyeSWIG.cmake`
+Run: `sed -n '185,215p' ../cmake-openeye/OpenEyeSWIG.cmake`
 
 Expected:
 ```
@@ -371,7 +371,7 @@ Expected:
 
 - [ ] **Step 6.2: Replace RPATH block — add WIN32 no-op branch + keep POSIX behavior**
 
-Apply Edit to `/Users/johnss51/Development/cpp/cmake-openeye/OpenEyeSWIG.cmake`:
+Apply Edit to `../cmake-openeye/OpenEyeSWIG.cmake`:
 
 old_string:
 ```cmake
@@ -442,7 +442,7 @@ new_string:
 - [ ] **Step 6.3: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git add OpenEyeSWIG.cmake
 git commit -m "feat: explicit Windows no-op RPATH branch in OpenEyeSWIG"
 ```
@@ -452,13 +452,13 @@ git commit -m "feat: explicit Windows no-op RPATH branch in OpenEyeSWIG"
 ## Task 7: cmake-openeye — verify test-cmake CI passes on all three platforms
 
 **Files:**
-- Read-only reference: `/Users/johnss51/Development/cpp/cmake-openeye/.github/workflows/test.yml`
-- Read-only reference: `/Users/johnss51/Development/cpp/cmake-openeye/tests/test_target_assertions.cmake`
+- Read-only reference: `../cmake-openeye/.github/workflows/test.yml`
+- Read-only reference: `../cmake-openeye/tests/test_target_assertions.cmake`
 
 - [ ] **Step 7.1: Push all commits to master**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git log --oneline origin/master..HEAD  # Show what will push
 git push origin master
 ```
@@ -501,7 +501,7 @@ Only proceed to Task 8 when this task is green.
 - [ ] **Step 8.1: Verify master is at the intended commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git log --oneline -6
 git status
 ```
@@ -511,7 +511,7 @@ Expected: clean working tree, HEAD is the "Windows no-op RPATH" commit or later.
 - [ ] **Step 8.2: Create annotated tag**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git tag -a v1.1.2 -m "v1.1.2: Windows native link-time discovery
 
 - Split OPENEYE_LIB_DIR (link, SDK) from OPENEYE_RUNTIME_LIB_DIR (runtime, wheel)
@@ -524,7 +524,7 @@ git tag -a v1.1.2 -m "v1.1.2: Windows native link-time discovery
 - [ ] **Step 8.3: Push tag**
 
 ```bash
-cd /Users/johnss51/Development/cpp/cmake-openeye
+cd ../cmake-openeye
 git push origin v1.1.2
 ```
 
@@ -543,17 +543,17 @@ Expected output: `refs/tags/v1.1.2`.
 ## Task 9: oeselect — add `import openeye.libs` to __init__.py
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/oeselect/python/oeselect/__init__.py` (top of file, after module docstring, before `import os`)
+- Modify: `../oeselect/python/oeselect/__init__.py` (top of file, after module docstring, before `import os`)
 
 - [ ] **Step 9.1: Locate the insertion point**
 
-Run: `grep -n '^import os$\|^import re$\|^import warnings' /Users/johnss51/Development/cpp/oeselect/python/oeselect/__init__.py | head -3`
+Run: `grep -n '^import os$\|^import re$\|^import warnings' ../oeselect/python/oeselect/__init__.py | head -3`
 
 Expected: first `import os` on a line near the top (directly under the module docstring and `__version__` block).
 
 - [ ] **Step 9.2: Insert `import openeye.libs` before the first user-facing import**
 
-Apply Edit to `/Users/johnss51/Development/cpp/oeselect/python/oeselect/__init__.py`:
+Apply Edit to `../oeselect/python/oeselect/__init__.py`:
 
 old_string:
 ```python
@@ -583,8 +583,8 @@ __version__ = "1.2.0"
 - [ ] **Step 9.3: Smoke-test the import locally (macOS, should not regress)**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oeselect
-/Users/johnss51/Applications/miniforge3/envs/main/bin/python -c "
+cd ../oeselect
+python -c "
 import sys
 sys.path.insert(0, 'python')
 import oeselect
@@ -597,7 +597,7 @@ Expected: `OK: 1.2.0`. If it fails with `ModuleNotFoundError: openeye.libs`, the
 - [ ] **Step 9.4: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oeselect
+cd ../oeselect
 git add python/oeselect/__init__.py
 git commit -m "fix: import openeye.libs for Windows DLL search path"
 ```
@@ -607,17 +607,17 @@ git commit -m "fix: import openeye.libs for Windows DLL search path"
 ## Task 10: oeselect — bump cmake-openeye to v1.1.2
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/oeselect/CMakeLists.txt:31`
+- Modify: `../oeselect/CMakeLists.txt:31`
 
 - [ ] **Step 10.1: Read current GIT_TAG**
 
-Run: `grep -n "GIT_TAG" /Users/johnss51/Development/cpp/oeselect/CMakeLists.txt | head -3`
+Run: `grep -n "GIT_TAG" ../oeselect/CMakeLists.txt | head -3`
 
 Expected: `32:    GIT_TAG v1.1.1` (with cmake_openeye declared between lines 28–33).
 
 - [ ] **Step 10.2: Bump to v1.1.2**
 
-Apply Edit to `/Users/johnss51/Development/cpp/oeselect/CMakeLists.txt`:
+Apply Edit to `../oeselect/CMakeLists.txt`:
 
 old_string:
 ```cmake
@@ -642,7 +642,7 @@ FetchContent_Declare(
 - [ ] **Step 10.3: Verify local configure still works on macOS**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oeselect
+cd ../oeselect
 rm -rf build/ci-smoke
 cmake -S . -B build/ci-smoke \
   -DOESELECT_BUILD_TESTS=OFF \
@@ -656,7 +656,7 @@ Expected: configuration succeeds, reports `OpenEye: Using library directory over
 - [ ] **Step 10.4: Commit**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oeselect
+cd ../oeselect
 git add CMakeLists.txt
 git commit -m "deps: bump cmake-openeye to v1.1.2 (Windows link-time support)"
 ```
@@ -671,7 +671,7 @@ git commit -m "deps: bump cmake-openeye to v1.1.2 (Windows link-time support)"
 - [ ] **Step 11.1: Identify current branch and push**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oeselect
+cd ../oeselect
 git rev-parse --abbrev-ref HEAD
 git log --oneline origin/$(git rev-parse --abbrev-ref HEAD)..HEAD 2>/dev/null || echo "New branch"
 git push origin HEAD
@@ -682,7 +682,7 @@ Expected: 2 new commits pushed (`import openeye.libs` + `deps: bump cmake-openey
 - [ ] **Step 11.2: Trigger build-wheels workflow via workflow_dispatch**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oeselect
+cd ../oeselect
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 HTTPS_PROXY=<corporate proxy URL> gh workflow run build-wheels.yml -R $(gh repo view --json nameWithOwner -q .nameWithOwner) --ref "$BRANCH"
 sleep 5
@@ -704,8 +704,8 @@ Expected on success: `build-linux (x86_64)`, `build-linux (aarch64)`, `build-mac
 ## Task 12: oeselect — debug Windows CI if it fails
 
 **Files:**
-- Iterate on: `/Users/johnss51/Development/cpp/cmake-openeye/FindOpenEye.cmake` (most likely)
-- Iterate on: `/Users/johnss51/Development/cpp/oeselect/python/oeselect/__init__.py` (possible fallback)
+- Iterate on: `../cmake-openeye/FindOpenEye.cmake` (most likely)
+- Iterate on: `../oeselect/python/oeselect/__init__.py` (possible fallback)
 
 - [ ] **Step 12.1: If Windows fails, pull the failing job's log**
 
@@ -725,7 +725,7 @@ less /tmp/oeselect-win-fail.log
 
 - [ ] **Step 12.3: Apply explicit os.add_dll_directory fallback (only if Step 12.2 indicates DLL-load failure)**
 
-Apply Edit to `/Users/johnss51/Development/cpp/oeselect/python/oeselect/__init__.py`:
+Apply Edit to `../oeselect/python/oeselect/__init__.py`:
 
 old_string:
 ```python
@@ -764,15 +764,15 @@ Only proceed to Task 13 after this task reports green.
 ## Task 13: Propagate to oemaestro
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/oemaestro/CMakeLists.txt` (GIT_TAG line)
-- Modify: `/Users/johnss51/Development/cpp/oemaestro/python/oemaestro/__init__.py`
+- Modify: `../oemaestro/CMakeLists.txt` (GIT_TAG line)
+- Modify: `../oemaestro/python/oemaestro/__init__.py`
 
 - [ ] **Step 13.1: Bump cmake-openeye tag**
 
-Run: `grep -n "cmake-openeye" /Users/johnss51/Development/cpp/oemaestro/CMakeLists.txt`
+Run: `grep -n "cmake-openeye" ../oemaestro/CMakeLists.txt`
 Expected: a FetchContent_Declare block with `GIT_TAG v1.1.X`.
 
-Apply Edit to `/Users/johnss51/Development/cpp/oemaestro/CMakeLists.txt`:
+Apply Edit to `../oemaestro/CMakeLists.txt`:
 
 old_string:
 ```cmake
@@ -790,7 +790,7 @@ If the old `GIT_TAG` is not `v1.1.1` (e.g., still `v1.1.0` from an earlier skip)
 
 - [ ] **Step 13.2: Insert openeye.libs import into __init__.py**
 
-Run: `head -5 /Users/johnss51/Development/cpp/oemaestro/python/oemaestro/__init__.py`
+Run: `head -5 ../oemaestro/python/oemaestro/__init__.py`
 
 Identify the first non-docstring, non-blank line. It will be one of: `import os`, `import sys`, `"""`-terminator + blank + import, etc.
 
@@ -808,8 +808,8 @@ If Task 12.3 promoted the fallback form, use the `sys.platform == "win32"` varia
 - [ ] **Step 13.3: Smoke-test import**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oemaestro
-/Users/johnss51/Applications/miniforge3/envs/main/bin/python -c "
+cd ../oemaestro
+python -c "
 import sys
 sys.path.insert(0, 'python')
 import oemaestro
@@ -822,7 +822,7 @@ Expected: `OK` (may print warnings about missing build_info — ignore).
 - [ ] **Step 13.4: Commit and push to branch**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oemaestro
+cd ../oemaestro
 git add CMakeLists.txt python/oemaestro/__init__.py
 git commit -m "deps: bump cmake-openeye to v1.1.2, fix Windows DLL resolution"
 git push origin HEAD
@@ -831,7 +831,7 @@ git push origin HEAD
 - [ ] **Step 13.5: Trigger and verify CI**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oemaestro
+cd ../oemaestro
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 HTTPS_PROXY=<corporate proxy URL> gh workflow run build-wheels.yml --ref "$BRANCH"
 sleep 5
@@ -846,12 +846,12 @@ Expected: all 4 platforms green.
 ## Task 14: Propagate to maptitude
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/maptitude/CMakeLists.txt`
-- Modify: `/Users/johnss51/Development/cpp/maptitude/python/maptitude/__init__.py`
+- Modify: `../maptitude/CMakeLists.txt`
+- Modify: `../maptitude/python/maptitude/__init__.py`
 
 - [ ] **Step 14.1: Bump cmake-openeye tag**
 
-Apply Edit to `/Users/johnss51/Development/cpp/maptitude/CMakeLists.txt`:
+Apply Edit to `../maptitude/CMakeLists.txt`:
 
 old_string:
 ```cmake
@@ -874,8 +874,8 @@ Insert the same block used in Step 13.2 (use the form that worked on oeselect) a
 - [ ] **Step 14.3: Smoke-test**
 
 ```bash
-cd /Users/johnss51/Development/cpp/maptitude
-/Users/johnss51/Applications/miniforge3/envs/main/bin/python -c "
+cd ../maptitude
+python -c "
 import sys
 sys.path.insert(0, 'python')
 import maptitude
@@ -888,7 +888,7 @@ Expected: `OK`.
 - [ ] **Step 14.4: Commit, push, CI**
 
 ```bash
-cd /Users/johnss51/Development/cpp/maptitude
+cd ../maptitude
 git add CMakeLists.txt python/maptitude/__init__.py
 git commit -m "deps: bump cmake-openeye to v1.1.2, fix Windows DLL resolution"
 git push origin HEAD
@@ -903,12 +903,12 @@ Expected: new run queued. Watch until green.
 ## Task 15: Propagate to oecluster
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/oecluster/CMakeLists.txt`
-- Modify: `/Users/johnss51/Development/cpp/oecluster/python/oecluster/__init__.py`
+- Modify: `../oecluster/CMakeLists.txt`
+- Modify: `../oecluster/python/oecluster/__init__.py`
 
 - [ ] **Step 15.1: Bump cmake-openeye tag**
 
-Apply Edit to `/Users/johnss51/Development/cpp/oecluster/CMakeLists.txt`:
+Apply Edit to `../oecluster/CMakeLists.txt`:
 
 old_string:
 ```cmake
@@ -924,13 +924,13 @@ new_string:
 
 - [ ] **Step 15.2: Insert openeye.libs import**
 
-Insert the same block used in Step 13.2 into `/Users/johnss51/Development/cpp/oecluster/python/oecluster/__init__.py` after the module docstring and before the first `import` statement.
+Insert the same block used in Step 13.2 into `../oecluster/python/oecluster/__init__.py` after the module docstring and before the first `import` statement.
 
 - [ ] **Step 15.3: Smoke-test**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oecluster
-/Users/johnss51/Applications/miniforge3/envs/main/bin/python -c "
+cd ../oecluster
+python -c "
 import sys
 sys.path.insert(0, 'python')
 import oecluster
@@ -943,7 +943,7 @@ Expected: `OK`.
 - [ ] **Step 15.4: Commit, push, CI**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oecluster
+cd ../oecluster
 git add CMakeLists.txt python/oecluster/__init__.py
 git commit -m "deps: bump cmake-openeye to v1.1.2, fix Windows DLL resolution"
 git push origin HEAD
@@ -958,12 +958,12 @@ Expected: run queued; watch until green.
 ## Task 16: Propagate to oemmpa
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cpp/oemmpa/CMakeLists.txt`
-- Modify: `/Users/johnss51/Development/cpp/oemmpa/python/oemmpa/src/oemmpa/__init__.py`
+- Modify: `../oemmpa/CMakeLists.txt`
+- Modify: `../oemmpa/python/oemmpa/src/oemmpa/__init__.py`
 
 - [ ] **Step 16.1: Bump cmake-openeye tag**
 
-Apply Edit to `/Users/johnss51/Development/cpp/oemmpa/CMakeLists.txt`:
+Apply Edit to `../oemmpa/CMakeLists.txt`:
 
 old_string:
 ```cmake
@@ -981,15 +981,15 @@ If tag differs, substitute.
 
 - [ ] **Step 16.2: Insert openeye.libs import into oemmpa package __init__.py**
 
-The oemmpa package lives under `python/oemmpa/src/oemmpa/` (scikit-build-core src-layout). The `__init__.py` of interest is `/Users/johnss51/Development/cpp/oemmpa/python/oemmpa/src/oemmpa/__init__.py` — NOT the `oemmpa-cli` or `tests/` variants.
+The oemmpa package lives under `python/oemmpa/src/oemmpa/` (scikit-build-core src-layout). The `__init__.py` of interest is `../oemmpa/python/oemmpa/src/oemmpa/__init__.py` — NOT the `oemmpa-cli` or `tests/` variants.
 
 Insert the same block used in Step 13.2 at that path after the module docstring and before the first `import` statement.
 
 - [ ] **Step 16.3: Smoke-test**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oemmpa
-/Users/johnss51/Applications/miniforge3/envs/main/bin/python -c "
+cd ../oemmpa
+python -c "
 import sys
 sys.path.insert(0, 'python/oemmpa/src')
 import oemmpa
@@ -1002,7 +1002,7 @@ Expected: `OK`.
 - [ ] **Step 16.4: Commit, push, CI**
 
 ```bash
-cd /Users/johnss51/Development/cpp/oemmpa
+cd ../oemmpa
 git add CMakeLists.txt python/oemmpa/src/oemmpa/__init__.py
 git commit -m "deps: bump cmake-openeye to v1.1.2, fix Windows DLL resolution"
 git push origin HEAD
@@ -1017,8 +1017,8 @@ Expected: run queued; watch until green.
 ## Task 17: Propagate to cookiecutter/openeye-swig template
 
 **Files:**
-- Modify: `/Users/johnss51/Development/cookiecutter/openeye-swig/{{cookiecutter.project_slug}}/CMakeLists.txt`
-- Modify: `/Users/johnss51/Development/cookiecutter/openeye-swig/{{cookiecutter.project_slug}}/python/{{cookiecutter.project_slug}}/__init__.py`
+- Modify: `../../cookiecutter/openeye-swig/{{cookiecutter.project_slug}}/CMakeLists.txt`
+- Modify: `../../cookiecutter/openeye-swig/{{cookiecutter.project_slug}}/python/{{cookiecutter.project_slug}}/__init__.py`
 
 - [ ] **Step 17.1: Bump cmake-openeye tag**
 
@@ -1038,12 +1038,12 @@ new_string:
 
 - [ ] **Step 17.2: Insert openeye.libs import into template __init__.py**
 
-Insert the same block used in Step 13.2 at `/Users/johnss51/Development/cookiecutter/openeye-swig/{{cookiecutter.project_slug}}/python/{{cookiecutter.project_slug}}/__init__.py` after any cookiecutter docstring tokens and before the first non-Jinja `import`.
+Insert the same block used in Step 13.2 at `../../cookiecutter/openeye-swig/{{cookiecutter.project_slug}}/python/{{cookiecutter.project_slug}}/__init__.py` after any cookiecutter docstring tokens and before the first non-Jinja `import`.
 
 - [ ] **Step 17.3: Commit (no CI runs against a cookiecutter template directly)**
 
 ```bash
-cd /Users/johnss51/Development/cookiecutter/openeye-swig
+cd ../../cookiecutter/openeye-swig
 git add '{{cookiecutter.project_slug}}/CMakeLists.txt' '{{cookiecutter.project_slug}}/python/{{cookiecutter.project_slug}}/__init__.py'
 git commit -m "deps: bump cmake-openeye to v1.1.2, fix Windows DLL resolution"
 git push origin HEAD

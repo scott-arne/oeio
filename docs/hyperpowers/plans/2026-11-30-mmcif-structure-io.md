@@ -29,7 +29,7 @@
 Sandboxed builds cannot clone FetchContent dependencies, so the configure step points at pre-fetched sources. Configure once per worktree (paths are literal; run from the worktree root):
 
 ```bash
-cmake --preset default -B build-mmcif -DOEIO_BUILD_TESTS=ON -DOPENEYE_ROOT=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2026.1.0/macOS-14-clang++16-universal -DPython3_EXECUTABLE=/Users/johnss51/Applications/micromamba/envs/main/bin/python -DFETCHCONTENT_SOURCE_DIR_CMAKE_OPENEYE=/Users/johnss51/Development/cpp/oeio/build/_deps/cmake_openeye-src -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=/Users/johnss51/Development/cpp/oeio/build/_deps/googletest-src -DFETCHCONTENT_SOURCE_DIR_GEMMI=/Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5
+cmake --preset default -B build-mmcif -DOEIO_BUILD_TESTS=ON -DOPENEYE_ROOT=<openeye-root> -DPython3_EXECUTABLE=python -DFETCHCONTENT_SOURCE_DIR_CMAKE_OPENEYE=build/_deps/cmake_openeye-src -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=build/_deps/googletest-src -DFETCHCONTENT_SOURCE_DIR_GEMMI=<deps-cache>/gemmi-v0.7.5
 ```
 
 Build and run C++ tests:
@@ -46,7 +46,7 @@ If the first build fails with `gtest_discover_tests` timing out, rebuild once; i
 Python tests (after `cmake --build build-mmcif --target oeio_python -j`, which copies `_oeio.so` into `python/oeio/`):
 
 ```bash
-PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python -q
+PYTHONPATH=python python -m pytest tests/python -q
 ```
 
 ## Grounding
@@ -1093,7 +1093,7 @@ TEST(PdbRemark, Remark465And470) {
 
 ```bash
 mkdir -p tests/data/mmcif
-cp /Users/johnss51/.cache/oeio-deps/fixtures/*.gz tests/data/mmcif/
+cp <deps-cache>/fixtures/*.gz tests/data/mmcif/
 ls tests/data/mmcif
 ```
 
@@ -1102,7 +1102,7 @@ Expected: 12 files.
 - [ ] **Step 2: Write the synthetic Schrodinger-style fixture** `tests/data/mmcif/schrodinger_style.cif`. It must contain, in this order: the `#  Schrodinger Suite` comment header; `data_SCHRODINGER_STYLE`; `_entry.id "SYNTHETIC - 1"`; `_cell` and `_space_group` items (P 1, 50 Å cube); an `_entity` loop with entities 1 and 2 (polymer) and 3 (non-polymer `LIG`); `_struct_asym` A→1, B→2, C→3; `_chem_comp` and `_chem_comp_atom` and `_chem_comp_bond` loops (with `value_order` `sing`/`doub`) for `ALA1` (N-terminal Ala with H1/H2), `GLY`, `CYS`, `SER1` (C-terminal Ser with OXT) and `LIG` (acetate: C1, C2, O1, O2 with a C=O double bond and a charged O-, three H on C2); `_entity_poly_seq` for entity 1 (`ALA1 GLY CYS`) and entity 2 (`CYS GLY SER1`); `_struct_conn` with one `disulf` between `A CYS 3` and `B CYS 1`; and an `_atom_site` loop with exactly the 17 columns of the GRPR file (`id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id label_entity_id label_seq_id pdbx_PDB_ins_code Cartn_x Cartn_y Cartn_z pdbx_formal_charge auth_atom_id auth_comp_id auth_seq_id auth_asym_id`), all atoms with `auth_asym_id` `R`, `auth_comp_id` the standard name (`ALA`, `GLY`, `CYS`, `SER`, `LIG`), auth numbering 45-47 for segment A and 60-62 for segment B, ligand `R 401`, explicit hydrogens on every residue, and `pdbx_formal_charge` +1 on the ALA N and −1 on the acetate O2. Build the coordinates with OEChem rather than by hand, using a throwaway script outside the repository:
 
 ```bash
-/Users/johnss51/Applications/micromamba/envs/main/bin/python - <<'EOF'
+python - <<'EOF'
 from openeye import oechem
 # Two peptides AGC and CGS plus acetate, placed apart; protonated N-term on the first.
 for smi, name in [("[NH3+][C@@H](C)C(=O)NCC(=O)N[C@@H](CS)C(=O)O", "seg_a"),
@@ -2146,7 +2146,7 @@ class TestMmcifTokens:
 
 - [ ] **Step 2: Run** the C++ tests (`ctest -R Serialize`) and Python tests; expected FAIL.
 - [ ] **Step 3: Implement** the C++ routing, SWIG wrappers, and the Python branch (a helper `_is_mmcif_token(format)` returning `isinstance(format, str) and format.lower().lstrip(".") in ("cif", "mmcif")`). On static builds the Python wrappers keep calling `oechem` directly for every other token; mmCIF tokens go to the `_token` entry points (Task 19 adds the bridge around them).
-- [ ] **Step 4: Run** `ctest --test-dir build-mmcif -R Serialize --output-on-failure`, then `cmake --build build-mmcif --target oeio_python -j` and `PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/test_serialize.py -q`. Expected: PASS.
+- [ ] **Step 4: Run** `ctest --test-dir build-mmcif -R Serialize --output-on-failure`, then `cmake --build build-mmcif --target oeio_python -j` and `PYTHONPATH=python python -m pytest tests/python/test_serialize.py -q`. Expected: PASS.
 - [ ] **Step 5: Commit** (`feat: route cif and mmcif serialization tokens to the oeio adapter`).
 
 ### Task 19: Static-build metadata bridge
@@ -2240,11 +2240,11 @@ class TestMmcifWrite:
 - [ ] **Step 2: Build a static variant for testing** in a second build dir (C++ tests off), then run the Python tests against it:
 
 ```bash
-cmake --preset default -B build-mmcif-static -DOPENEYE_USE_SHARED=OFF -DOEIO_BUILD_TESTS=OFF -DOPENEYE_ROOT=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2026.1.0/macOS-14-clang++16-universal -DPython3_EXECUTABLE=/Users/johnss51/Applications/micromamba/envs/main/bin/python -DFETCHCONTENT_SOURCE_DIR_CMAKE_OPENEYE=/Users/johnss51/Development/cpp/oeio/build/_deps/cmake_openeye-src -DFETCHCONTENT_SOURCE_DIR_GEMMI=/Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5
+cmake --preset default -B build-mmcif-static -DOPENEYE_USE_SHARED=OFF -DOEIO_BUILD_TESTS=OFF -DOPENEYE_ROOT=<openeye-root> -DPython3_EXECUTABLE=python -DFETCHCONTENT_SOURCE_DIR_CMAKE_OPENEYE=build/_deps/cmake_openeye-src -DFETCHCONTENT_SOURCE_DIR_GEMMI=<deps-cache>/gemmi-v0.7.5
 rm -f build-mmcif-static/swig/_oeio.so
 cmake --build build-mmcif-static --target oeio_python -j
 grep OPENEYE_LIBRARY_TYPE python/oeio/_build_info.py
-PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/test_mmcif.py -q
+PYTHONPATH=python python -m pytest tests/python/test_mmcif.py -q
 ```
 
 Expected before implementing: `OPENEYE_LIBRARY_TYPE = "STATIC"`, and the SEQRES/PDB-pair tests FAIL. (Both build dirs copy into `python/oeio/`; after static testing, rebuild the shared one with `rm -f build-mmcif/swig/_oeio.so && cmake --build build-mmcif --target oeio_python -j` and confirm `_build_info.py` reads `SHARED`.)
@@ -2272,7 +2272,7 @@ Expected before implementing: `OPENEYE_LIBRARY_TYPE = "STATIC"`, and the SEQRES/
 - [ ] **Step 1: Find every bundled third-party header compiled in.** Run:
 
 ```bash
-grep -rhoE '#include "(third_party/[^"]+)"' /Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5/include/gemmi/cif.hpp /Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5/include/gemmi/cifdoc.hpp /Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5/include/gemmi/fileutil.hpp /Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5/include/gemmi/numb.hpp 2>/dev/null | sort -u
+grep -rhoE '#include "(third_party/[^"]+)"' <deps-cache>/gemmi-v0.7.5/include/gemmi/cif.hpp <deps-cache>/gemmi-v0.7.5/include/gemmi/cifdoc.hpp <deps-cache>/gemmi-v0.7.5/include/gemmi/fileutil.hpp <deps-cache>/gemmi-v0.7.5/include/gemmi/numb.hpp 2>/dev/null | sort -u
 grep -rh '#include' src/structure/*.cpp | grep gemmi | sort -u
 ```
 
@@ -2317,7 +2317,7 @@ def test_notice_and_licenses_exist_and_are_packaged():
 ```
 
 - [ ] **Step 3: Run; expected FAIL.**
-- [ ] **Step 4: Create the files.** Copy license texts verbatim: `cp /Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5/LICENSE.txt LICENSES/gemmi-MPL-2.0.txt`, `cp /Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5/include/gemmi/third_party/tao/LICENSE LICENSES/PEGTL-MIT.txt` (and the fast_float license from its header comment if Step 1 found it). `THIRD_PARTY_NOTICES.txt`:
+- [ ] **Step 4: Create the files.** Copy license texts verbatim: `cp <deps-cache>/gemmi-v0.7.5/LICENSE.txt LICENSES/gemmi-MPL-2.0.txt`, `cp <deps-cache>/gemmi-v0.7.5/include/gemmi/third_party/tao/LICENSE LICENSES/PEGTL-MIT.txt` (and the fast_float license from its header comment if Step 1 found it). `THIRD_PARTY_NOTICES.txt`:
 
 ```
 oeio includes compiled code from the following third-party projects.
@@ -2336,13 +2336,13 @@ PEGTL (bundled by gemmi under include/gemmi/third_party/tao)
 (Add a fast_float entry if Step 1 found it.) Set `license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt", "LICENSES/*.txt"]`.
 
 - [ ] **Step 5: Docs.** README format table: change the mmCIF row to `| mmCIF / CIF | .cif, .mmcif | read, write (oeio native; small-molecule CIF reads through OEChem) |` and replace the paragraph sentence about `.mmcif` aliasing with a short description: what the native reader adds (Schrodinger files, PDB data pairs, OEChem MMCIF block), the `format = OEFormat::MMCIF` escape hatch, `conf_test` being ignored, and that PDB -> mmCIF -> PDB is lossless except MASTER/END. CHANGELOG: an `## [Unreleased]` section with `### Added` (native mmCIF reader/writer, `oeio::structure::Structure`, serialization tokens, static-build bridge, third-party notices) and `### Changed` (`.cif`/`.mmcif` no longer go to OEChem by default; writing `.cif` produces mmCIF; `conf_test` ignored for mmCIF).
-- [ ] **Step 6: Run** `PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/test_package_notices.py -q`. Expected: 1 passed, 1 skipped.
+- [ ] **Step 6: Run** `PYTHONPATH=python python -m pytest tests/python/test_package_notices.py -q`. Expected: 1 passed, 1 skipped.
 - [ ] **Step 7: Build the wheel and sdist and check the installed metadata.** `uv build` uses build isolation, so it downloads `scikit-build-core` and `swig` from PyPI; if the sandbox blocks that download, re-run the same command with network access approved. Run each command on its own:
 
 ```bash
-uv build --sdist --wheel --out-dir /tmp/claude/oeio-dist -C cmake.define.OPENEYE_ROOT=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2026.1.0/macOS-14-clang++16-universal -C cmake.define.FETCHCONTENT_SOURCE_DIR_CMAKE_OPENEYE=/Users/johnss51/Development/cpp/oeio/build/_deps/cmake_openeye-src -C cmake.define.FETCHCONTENT_SOURCE_DIR_GEMMI=/Users/johnss51/.cache/oeio-deps/gemmi-v0.7.5
-/Users/johnss51/Applications/micromamba/envs/main/bin/python -c "import glob, tarfile, zipfile; w = zipfile.ZipFile(glob.glob('/tmp/claude/oeio-dist/*.whl')[0]).namelist(); s = tarfile.open(glob.glob('/tmp/claude/oeio-dist/*.tar.gz')[0]).getnames(); need = ['THIRD_PARTY_NOTICES.txt', 'LICENSES/gemmi-MPL-2.0.txt', 'LICENSES/PEGTL-MIT.txt']; missing = [n for n in need if not any(x.endswith('licenses/' + n) for x in w)] + [n for n in need if not any(x.endswith('/' + n) for x in s)]; print('missing:', missing)"
-uv venv /tmp/claude/oeio-wheelcheck --python /Users/johnss51/Applications/micromamba/envs/main/bin/python
+uv build --sdist --wheel --out-dir /tmp/claude/oeio-dist -C cmake.define.OPENEYE_ROOT=<openeye-root> -C cmake.define.FETCHCONTENT_SOURCE_DIR_CMAKE_OPENEYE=build/_deps/cmake_openeye-src -C cmake.define.FETCHCONTENT_SOURCE_DIR_GEMMI=<deps-cache>/gemmi-v0.7.5
+python -c "import glob, tarfile, zipfile; w = zipfile.ZipFile(glob.glob('/tmp/claude/oeio-dist/*.whl')[0]).namelist(); s = tarfile.open(glob.glob('/tmp/claude/oeio-dist/*.tar.gz')[0]).getnames(); need = ['THIRD_PARTY_NOTICES.txt', 'LICENSES/gemmi-MPL-2.0.txt', 'LICENSES/PEGTL-MIT.txt']; missing = [n for n in need if not any(x.endswith('licenses/' + n) for x in w)] + [n for n in need if not any(x.endswith('/' + n) for x in s)]; print('missing:', missing)"
+uv venv /tmp/claude/oeio-wheelcheck --python python
 uv pip install --python /tmp/claude/oeio-wheelcheck/bin/python pytest
 uv pip install --python /tmp/claude/oeio-wheelcheck/bin/python --no-deps /tmp/claude/oeio-dist/oeio-*.whl
 OEIO_CHECK_INSTALLED=1 /tmp/claude/oeio-wheelcheck/bin/python -m pytest --noconftest -p no:cacheprovider tests/python/test_package_notices.py -q
@@ -2361,12 +2361,12 @@ Expected: `missing: []`, then 2 passed. (`--noconftest` keeps `tests/python/conf
 - Modify: none expected (fix defects in their own files if found)
 
 - [ ] **Step 1: Full C++ suite** (shared build): `cmake --build build-mmcif -j && ctest --test-dir build-mmcif --output-on-failure`. Expected: all pass.
-- [ ] **Step 2: Full Python suite, shared:** `rm -f build-mmcif/swig/_oeio.so && cmake --build build-mmcif --target oeio_python -j && PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python -q`. Expected: all pass.
+- [ ] **Step 2: Full Python suite, shared:** `rm -f build-mmcif/swig/_oeio.so && cmake --build build-mmcif --target oeio_python -j && PYTHONPATH=python python -m pytest tests/python -q`. Expected: all pass.
 - [ ] **Step 3: Full Python suite, static:** rebuild `build-mmcif-static` as in Task 19 Step 2 and run `PYTHONPATH=python ... -m pytest tests/python -q`. Expected: all pass. Then restore the shared `_oeio.so` (Step 2's build command) and confirm `_build_info.py` reads `SHARED`.
 - [ ] **Step 4: The user's file (read-only, nothing written into the data directory):**
 
 ```bash
-PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python - <<'EOF'
+PYTHONPATH=python python - <<'EOF'
 import oeio
 from openeye import oechem
 path = "<the user's private GRPR mmCIF file; path kept outside the repository>"
@@ -2563,7 +2563,7 @@ Items (deferred from Tasks 17-20):
 - [ ] **Step 4: Run:**
   - the Step 2 commands;
   - `ctest --test-dir build-mmcif --output-on-failure`;
-  - the shared full Python suite (`rm -f build-mmcif/swig/_oeio.so && cmake --build build-mmcif --target oeio_python -j 8 && PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python -q`).
+  - the shared full Python suite (`rm -f build-mmcif/swig/_oeio.so && cmake --build build-mmcif --target oeio_python -j 8 && PYTHONPATH=python python -m pytest tests/python -q`).
 
   Expected: all pass. Leave the shared `_oeio.so` in `python/oeio/`.
 - [ ] **Step 5: Commit** (`fix: narrow quiet opens, report rejected pipeline records, merge static pairs`).

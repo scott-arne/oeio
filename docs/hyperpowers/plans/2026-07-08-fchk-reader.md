@@ -19,8 +19,8 @@
 - **Coordinates** in FCHK are atomic units (Bohr); convert to Ångström with the shared `BOHR_TO_ANGSTROM` constant.
 - **Local build/test commands** (interpreter + OpenEye root must be passed explicitly; the committed CMake preset points at a defunct interpreter):
   ```bash
-  PY=/Users/johnss51/Applications/micromamba/envs/main/bin/python
-  OE=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2025.2.1/macOS-14.8-clang++16-universal
+  PY=python
+  OE=<openeye-root>
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOEIO_BUILD_TESTS=ON \
     -DOEIO_BUILD_PYTHON=ON -DOEIO_BUILD_BENCHMARKS=OFF \
     -DOPENEYE_ROOT=$OE -DPython3_EXECUTABLE=$PY
@@ -254,8 +254,8 @@ FCHK diagnostics correct.
 
 Run:
 ```bash
-PY=/Users/johnss51/Applications/micromamba/envs/main/bin/python
-OE=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2025.2.1/macOS-14.8-clang++16-universal
+PY=python
+OE=<openeye-root>
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOEIO_BUILD_TESTS=ON -DOEIO_BUILD_PYTHON=ON -DOEIO_BUILD_BENCHMARKS=OFF -DOPENEYE_ROOT=$OE -DPython3_EXECUTABLE=$PY
 cmake --build build --target oeio_tests -j8
 ```
@@ -1393,8 +1393,8 @@ Confirm the whole suite is green after the feature is complete.
 
 Run:
 ```bash
-PY=/Users/johnss51/Applications/micromamba/envs/main/bin/python
-OE=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2025.2.1/macOS-14.8-clang++16-universal
+PY=python
+OE=<openeye-root>
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOEIO_BUILD_TESTS=ON -DOEIO_BUILD_PYTHON=ON -DOEIO_BUILD_BENCHMARKS=OFF -DOPENEYE_ROOT=$OE -DPython3_EXECUTABLE=$PY
 cmake --build build --target oeio_tests oeio_python -j8
 ```
@@ -1420,7 +1420,7 @@ Expected: all pass (existing + new `test_fchk.py`).
 
 Run:
 ```bash
-/Users/johnss51/.local/bin/ruff check tests/python/test_fchk.py tests/python/conftest.py
+ruff check tests/python/test_fchk.py tests/python/conftest.py
 ```
 Expected: `All checks passed!`
 

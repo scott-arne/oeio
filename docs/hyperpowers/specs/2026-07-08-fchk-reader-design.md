@@ -433,7 +433,7 @@ Each step is a TDD unit following the CUBE cadence:
   gauopen checkout), plus the interfacing documentation
   (gaussian.com/interfacing). The type-code → layout table in §5 is the
   authoritative restatement used by this design.
-- Gaussian `gauopen_v2` interface code (`/Users/johnss51/Support/gaussian/
+- Gaussian `gauopen_v2` interface code (`<gaussian-root>/
   gauopen_v2`, esp. `QCMatEl.py` and `interface.txt`) — confirms Gaussian's
   canonical data model and the field/units mapping used here: atom count
   (`natoms`), atomic number (`IAn`, distinct from atom type `IAtTyp` and nuclear

@@ -34,7 +34,7 @@ The build directory `build-mmcif` is already configured (shared OpenEye build). 
 cmake --build build-mmcif -j 8
 build-mmcif/tests/cpp/oeio_tests --gtest_filter='<filter>'
 ctest --test-dir build-mmcif --output-on-failure
-PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python -q
+PYTHONPATH=python python -m pytest tests/python -q
 ```
 
 Baseline at plan time (head fbfa6b5 plus the spec commits): ctest 721/721; pytest 157 passed, 11 skipped. If a build fails with `gtest_discover_tests` timing out, rebuild once (known macOS flake).
@@ -494,7 +494,7 @@ Expected: PASS, including `MmcifWrite.WwpdbFixturesWriteNoPrivateItems`.
 
 - [ ] **Step 11: Full suites**
 
-Run: `ctest --test-dir build-mmcif --output-on-failure` and `PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python -q`
+Run: `ctest --test-dir build-mmcif --output-on-failure` and `PYTHONPATH=python python -m pytest tests/python -q`
 Expected: all pass (722+ ctest, 157 passed / 11 skipped pytest).
 
 - [ ] **Step 12: Commit**
@@ -562,7 +562,7 @@ def test_nan_coordinate_is_a_write_error(tmp_path):
 
 - [ ] **Step 3: Run and confirm failure**
 
-Run: `cmake --build build-mmcif -j 8 && build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.CompndSynonym*:Roundtrip.CompndUnsafe*:PdbEntity.ExtraNames*:MmcifWrite.NonFinite*'` and `PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/test_mmcif.py -q -k nan`
+Run: `cmake --build build-mmcif -j 8 && build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.CompndSynonym*:Roundtrip.CompndUnsafe*:PdbEntity.ExtraNames*:MmcifWrite.NonFinite*'` and `PYTHONPATH=python python -m pytest tests/python/test_mmcif.py -q -k nan`
 Expected: FAIL.
 
 - [ ] **Step 4: Implement the SYNONYM fixes** in `src/structure/pdb_records_entity.cpp` (grounding: `token_end` :29-40 is the parser's token grammar, upper-case letters or `_` followed by `": "`; `for_each_extra_name` :116-133; `set_extra_names` :153-176; the suffix match in `read_compnd_source` :278-300). `trim` is not visible in this file (it is local to `pdb_format.cpp`), so the helpers below carry their own whitespace handling:
@@ -697,7 +697,7 @@ TEST(Timing, FromOemolMedianOfFive) {
 }
 ```
 
-(`Structure from_oemol(const OEChem::OEMolBase&)`, `include/oeio/structure/oemol_bridge.h:68`.) The write-then-read round trip, through `/Users/johnss51/.cache/hyperpowers/backlog-round/timing.py` (scratch, outside the repository):
+(`Structure from_oemol(const OEChem::OEMolBase&)`, `include/oeio/structure/oemol_bridge.h:68`.) The write-then-read round trip, through `<scratch>/timing.py` (scratch, outside the repository):
 
 ```python
 """Median-of-five timing of from_string(to_string(mol, "mmcif"), "mmcif")."""
@@ -715,7 +715,7 @@ for _ in range(5):
 print("roundtrip median", round(statistics.median(times), 3), "s")
 ```
 
-The 1JJ2 file is `/Users/johnss51/.cache/hyperpowers/backlog-round/1jj2.pdb.gz`; if it is missing, download it (network, outside the sandbox; report NEEDS_CONTEXT if refused): `curl -fsSL -o /Users/johnss51/.cache/hyperpowers/backlog-round/1jj2.pdb.gz https://files.wwpdb.org/pub/pdb/data/structures/divided/pdb/jj/pdb1jj2.ent.gz`. Build, then run from the repository root: `OEIO_TIMING_PDB=/Users/johnss51/.cache/hyperpowers/backlog-round/1jj2.pdb.gz build-mmcif/tests/cpp/oeio_tests --gtest_filter=Timing.*` and `PYTHONPATH=python /Users/johnss51/Applications/micromamba/envs/main/bin/python /Users/johnss51/.cache/hyperpowers/backlog-round/timing.py /Users/johnss51/.cache/hyperpowers/backlog-round/1jj2.pdb.gz`. Record both medians in the report as "before". (The timing test is added before any code change so "before" and "after" use the same harness.)
+The 1JJ2 file is `<scratch>/1jj2.pdb.gz`; if it is missing, download it (network, outside the sandbox; report NEEDS_CONTEXT if refused): `curl -fsSL -o <scratch>/1jj2.pdb.gz https://files.wwpdb.org/pub/pdb/data/structures/divided/pdb/jj/pdb1jj2.ent.gz`. Build, then run from the repository root: `OEIO_TIMING_PDB=<scratch>/1jj2.pdb.gz build-mmcif/tests/cpp/oeio_tests --gtest_filter=Timing.*` and `PYTHONPATH=python python <scratch>/timing.py <scratch>/1jj2.pdb.gz`. Record both medians in the report as "before". (The timing test is added before any code change so "before" and "after" use the same harness.)
 
 - [ ] **Step 2: Write the failing tests.**
   - `FromOEMol.KeptDescribedLigandKeepsItsEntity` (test_oemol_from.cpp): read a block with a polymer entity `1` and a non-polymer entity `2` (`pdbx_description 'HEME'`, component `HEM`) into an OEMol through `to_oemol`, strip the molecule's label ids (as `LigandSharingAPolymerNameKeepsIt` does to force reassignment), run `from_oemol`: the HEM residues have entity id `2` and `s.entities` still holds description `HEME` for it, with no new entity added. Write it twice: once with the block carrying `_pdbx_entity_nonpoly` (`2 HEME HEM`) and once with only `_pdbx_nonpoly_scheme` rows for HEM, so both sources of `nonpoly_components` are exercised. A unit test `MmcifMeta.NonpolyComponentsFromEitherCategory` (test_mmcif_read_meta.cpp) checks `ParsedMetadata(text).nonpoly_components()` for both shapes and leaves out an ambiguous component.
@@ -874,7 +874,7 @@ inline bool has_gz_suffix(const std::string& path) {
 
 Use it in `src/mmcif_handler.cpp` (drop the anonymous-namespace copy at :27-33) and `src/structure/mmcif_read.cpp:437`. Move `count_of` into `tests/cpp/support/fixtures.{h,cpp}` (namespace `oeio::test`), delete `occurrences` (`test_pipeline.cpp:307-311`) and the local `count_of` (`test_mmcif_handler.cpp:84-88`), and call the shared one.
 
-- [ ] **Step 5: Trimmed 1AON fixture.** Download the wwPDB file to scratch (network outside the sandbox; report NEEDS_CONTEXT if refused): `curl -fsSL -o /Users/johnss51/.cache/hyperpowers/backlog-round/1aon.pdb.gz https://files.wwpdb.org/pub/pdb/data/structures/divided/pdb/ao/pdb1aon.ent.gz`. Write `/Users/johnss51/.cache/hyperpowers/backlog-round/trim_1aon.py` that keeps every record before the first `ATOM`/`HETATM`/`MODEL` line, then the `ATOM`/`HETATM`/`ANISOU`/`TER` lines of every residue (chain, residue number, insertion code) named in a LINK, SSBOND or SITE record, then `END`; run it with `python3 -I <script> <in> <out>` and gzip the result to `tests/data/mmcif/1aon_trim.pdb.gz` (`gzip -9n`). Check it is under 100 KB. Rewrite `Lossless_AndChainsOver12`:
+- [ ] **Step 5: Trimmed 1AON fixture.** Download the wwPDB file to scratch (network outside the sandbox; report NEEDS_CONTEXT if refused): `curl -fsSL -o <scratch>/1aon.pdb.gz https://files.wwpdb.org/pub/pdb/data/structures/divided/pdb/ao/pdb1aon.ent.gz`. Write `<scratch>/trim_1aon.py` that keeps every record before the first `ATOM`/`HETATM`/`MODEL` line, then the `ATOM`/`HETATM`/`ANISOU`/`TER` lines of every residue (chain, residue number, insertion code) named in a LINK, SSBOND or SITE record, then `END`; run it with `python3 -I <script> <in> <out>` and gzip the result to `tests/data/mmcif/1aon_trim.pdb.gz` (`gzip -9n`). Check it is under 100 KB. Rewrite `Lossless_AndChainsOver12`:
 
 ```cpp
 TEST(Roundtrip, Lossless_AndChainsOver12) {
@@ -932,7 +932,7 @@ Spec: section 10.1 "Verifications", section 7.2 "Regenerated branch scheme". Ass
 curl -fsS -X POST https://search.rcsb.org/rcsbsearch/v2/query -H 'Content-Type: application/json' -d '{"query":{"type":"group","logical_operator":"and","nodes":[{"type":"terminal","service":"text","parameters":{"attribute":"rcsb_entry_info.polymer_entity_count_branched","operator":"greater_or_equal","value":1}},{"type":"terminal","service":"text","parameters":{"attribute":"rcsb_entry_info.deposited_atom_count","operator":"less","value":5000}},{"type":"terminal","service":"text","parameters":{"attribute":"exptl.method","operator":"exact_match","value":"X-RAY DIFFRACTION"}}]},"return_type":"entry","request_options":{"paginate":{"start":0,"rows":25}}}'
 ```
 
-From the results take the first entry whose mmCIF (`https://files.wwpdb.org/pub/pdb/data/structures/divided/mmCIF/<mid two>/<id>.cif.gz`) has a `_pdbx_branch_scheme` loop of at least 3 rows on one subchain linked to an ASN (`_struct_conn` `covale` to ND2), and whose PDB file (`.../pdb/<mid two>/pdb<id>.ent.gz`) exists. Download both into `/Users/johnss51/.cache/hyperpowers/backlog-round/`. If the attribute name is rejected, list the API error in the report and try `rcsb_entry_info.branched_entity_count`.
+From the results take the first entry whose mmCIF (`https://files.wwpdb.org/pub/pdb/data/structures/divided/mmCIF/<mid two>/<id>.cif.gz`) has a `_pdbx_branch_scheme` loop of at least 3 rows on one subchain linked to an ASN (`_struct_conn` `covale` to ND2), and whose PDB file (`.../pdb/<mid two>/pdb<id>.ent.gz`) exists. Download both into `<scratch>/`. If the attribute name is rejected, list the API error in the report and try `rcsb_entry_info.branched_entity_count`.
 
 - [ ] **Step 2: Validate the assumption.** In a scratch script, print the `_pdbx_branch_scheme` rows and the matching `_atom_site` auth/label values for one glycan; record in the report which values wwPDB puts in `pdb_asym_id`, `pdb_mon_id`, `pdb_seq_num`, `auth_seq_num` and how `num` runs. If the assumption fails (e.g. `pdb_asym_id` holds the label asym), the rule in Step 4 follows the data, and the report says so (this is the validation the spec names, not a plan conflict).
 
@@ -1024,14 +1024,14 @@ Expected: PASS.
 - [ ] **Step 6: Verify the README source build** (network outside the sandbox; NEEDS_CONTEXT if refused). In a scratch clone so the repository's build directories are untouched:
 
 ```bash
-git clone -q /Users/johnss51/Development/cpp/oeio /Users/johnss51/.cache/hyperpowers/backlog-round/readme-clone
-cd /Users/johnss51/.cache/hyperpowers/backlog-round/readme-clone
+git clone -q . <scratch>/readme-clone
+cd <scratch>/readme-clone
 uv venv -q --python 3.12 .venv
 uv pip install -q --python .venv/bin/python scikit-build-core 'swig>=4.4.1' openeye-toolkits
-OPENEYE_ROOT=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2026.1.0/macOS-14-clang++16-universal uv build --python .venv/bin/python --no-build-isolation
+OPENEYE_ROOT=<openeye-root> uv build --python .venv/bin/python --no-build-isolation
 ```
 
-(the `OPENEYE_ROOT=` prefix is the documented environment variable, not a proxy variable). Then run the editable-install command exactly as `README.md:136` writes it with `.venv/bin/python -m pip` (install `pip` into the venv with `uv pip install pip` first) and `.venv/bin/python -c "import oeio; print(oeio.__version__)"`. For each command the README states that fails, fix the README text (`README.md:132-155`) and re-run until every corrected command succeeds; put each command and its last output lines in the report. Delete the scratch clone afterwards (`rm -rf /Users/johnss51/.cache/hyperpowers/backlog-round/readme-clone`).
+(the `OPENEYE_ROOT=` prefix is the documented environment variable, not a proxy variable). Then run the editable-install command exactly as `README.md:136` writes it with `.venv/bin/python -m pip` (install `pip` into the venv with `uv pip install pip` first) and `.venv/bin/python -c "import oeio; print(oeio.__version__)"`. For each command the README states that fails, fix the README text (`README.md:132-155`) and re-run until every corrected command succeeds; put each command and its last output lines in the report. Delete the scratch clone afterwards (`rm -rf <scratch>/readme-clone`).
 
 - [ ] **Step 7: Backlog.** Delete the `# 2026-12-02: Unverified build commands and branch-scheme convention` entry and the remaining `# 2026-12-02: Label-id and entity derivation leftovers` entry. If `BACKLOG.md` then holds no entries, `git rm BACKLOG.md`. If a verification raised a question only the user can answer, leave that entry (rewritten to state the question) and report NEEDS_CONTEXT.
 

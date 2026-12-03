@@ -33,15 +33,15 @@
 Configure the test build (committed CMake preset points at a defunct Python — pass these flags):
 
 ```bash
-PY=/Users/johnss51/Applications/micromamba/envs/main/bin/python
-OE=/Users/johnss51/Support/openeye/lib/openeye/toolkits/2025.2.1/macOS-14.8-clang++16-universal
+PY=python
+OE=<openeye-root>
 cmake -S . -B build-debug -DCMAKE_BUILD_TYPE=Debug \
   -DOEIO_BUILD_TESTS=ON -DOEIO_BUILD_PYTHON=ON -DOEIO_BUILD_BENCHMARKS=OFF \
   -DOPENEYE_ROOT=$OE -DPython3_EXECUTABLE=$PY
 ```
 
 C++: `cmake --build build-debug --target oeio_tests` then `cd build-debug && ctest -R '<name>' --output-on-failure`
-Python (rebuild after SWIG edits): `cmake --build build-debug --target oeio_python` then `/Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/<file> -v`
+Python (rebuild after SWIG edits): `cmake --build build-debug --target oeio_python` then `python -m pytest tests/python/<file> -v`
 
 ## File Structure
 
@@ -1835,7 +1835,7 @@ class TestCubeWrite:
 - [ ] **Step 3: Run tests to verify they fail**
 
 ```bash
-/Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/test_cube.py -v
+python -m pytest tests/python/test_cube.py -v
 ```
 
 Expected: FAIL — `Reader` has no `__next__`/`with_grids`, grid `read_into` unsupported, writer `append(mol, *grids)` missing.
@@ -1926,7 +1926,7 @@ Because CUBE's `CubeMolSink::write(mol)` raises `FormatError`, `writer.append(mo
 
 ```bash
 cmake --build build-debug --target oeio_python
-/Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/test_cube.py -v
+python -m pytest tests/python/test_cube.py -v
 ```
 
 Expected: PASS (all tests) — `next(reader)`, `with_grids()` single + MO 3-grid, `read_into(mol)` bool, `read_into(mol, *grids)` returns N / None at EOF, write round-trip, no-grid append raises.
@@ -1974,9 +1974,9 @@ Do not hand-edit generated `python/oeio/oeio.py`.
 
 ```bash
 cmake --build build-debug --target oeio_python
-/Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/test_oeio.py -k version -v
+python -m pytest tests/python/test_oeio.py -k version -v
 grep -n 'OEIO_VERSION' swig/oeio.i include/oeio/version.h
-/Users/johnss51/Applications/micromamba/envs/main/bin/python -c "import oeio; print(oeio.__version__)"
+python -c "import oeio; print(oeio.__version__)"
 ```
 
 Expected: version tests PASS; grep shows `MINOR 4`/`PATCH 0` in both files; printed version is `0.4.0`.
@@ -2097,7 +2097,7 @@ Expected: all tests pass (44 existing + the new CUBE tests).
 
 ```bash
 cmake --build build-debug --target oeio_python
-/Users/johnss51/Applications/micromamba/envs/main/bin/python -m pytest tests/python/ -v
+python -m pytest tests/python/ -v
 ```
 
 Expected: all tests pass (51 existing + the new CUBE tests).
@@ -2105,7 +2105,7 @@ Expected: all tests pass (51 existing + the new CUBE tests).
 - [ ] **Step 3: Lint the Python surface**
 
 ```bash
-/Users/johnss51/.local/bin/ruff check python/oeio/__init__.py tests/python/test_cube.py tests/python/conftest.py
+ruff check python/oeio/__init__.py tests/python/test_cube.py tests/python/conftest.py
 ```
 
 Expected: clean.
