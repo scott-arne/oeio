@@ -1,9 +1,3 @@
-# 2026-12-03: LINK partner element for atoms only a later model has
-
-The writer's lookup for the `_oeio_conn_element` partner element differs from the reader's ModelIndex for atoms that exist only in a later model, so the element of such a partner may not round-trip. Untested.
-
-Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-03-mmcif-backlog-round.md (Task 1)
-
 # 2026-12-03: Branch-scheme "never inherits" wording overstates the rule
 
 Spec 10.1, spec 7.2 and CHANGELOG.md say a glycan residue never takes another residue's `auth_*`. `regenerate_branch_scheme` still pairs rows by component, in order, when a whole subchain reads as renumbered: a glycan deleted and re-added with the same components in order, or a renumber combined with a same-component swap. There the depositor's `auth_*` can land on the wrong residue (`pdb_*` stays correct). Scope the wording to subchains that are not read as renumbered, and record the remaining ambiguity as a known limit.

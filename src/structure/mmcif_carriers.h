@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "gemmi/cif.hpp"
@@ -355,6 +356,27 @@ std::string derived_title(const Structure& s, bool has_pairs, const std::string&
 /// lists a partner whose element differs (`_oeio_conn_element`).
 /// \param atom_element the partner atom's element when the atom is present, else nullptr.
 std::string derived_conn_element(const ConnPartner& p, const std::string* atom_element);
+
+/// \brief Elements and author names of the atoms connection partners name,
+/// as the mmCIF reader resolves them: models[0] decides, and an atom only a
+/// later model has comes from the first model that has it.
+///
+/// The reader resolves partners through it and the writer checks
+/// `_oeio_conn_element` against it, so both sides agree on which atom a
+/// partner names; every atom of every model costs two keys.
+struct PartnerAtoms {
+    /// residue key + Atom::name -> element
+    std::unordered_map<std::string, std::string> element;
+    /// residue key + label atom name -> Atom::name
+    std::unordered_map<std::string, std::string> label_name;
+
+    explicit PartnerAtoms(const Structure& s);
+    /// Key of an atom: chain, number, insertion code and component, then the atom name.
+    static std::string atom_key(const std::string& chain, int seq, char icode, const std::string& name,
+                                const std::string& atom);
+    /// Element of the atom \p p names (by Atom::name), else nullptr.
+    const std::string* element_of(const ConnPartner& p) const;
+};
 
 /// \brief Fill the metadata families of \p s from their carriers in \p block.
 ///

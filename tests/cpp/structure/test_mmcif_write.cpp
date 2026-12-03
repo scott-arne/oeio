@@ -1046,6 +1046,85 @@ metalc_src metalc A GLY 5 N A HEM 201 FE
     EXPECT_EQ(MmcifDocument(out.str(), "w").read_block(0).connections[0].p2.element, "FE");
 }
 
+/// A LINK partner atom only the second model has still gives the reader its
+/// element, so the writer lists no `_oeio_conn_element` row for it.
+TEST(MmcifWrite, ConnElementFromAnAtomOnlyALaterModelHas) {
+    const std::string text = std::string("data_t\n") + MINIMAL_ATOMS + R"(loop_
+_struct_conn.id
+_struct_conn.conn_type_id
+_struct_conn.ptnr1_auth_asym_id
+_struct_conn.ptnr1_auth_comp_id
+_struct_conn.ptnr1_auth_seq_id
+_struct_conn.ptnr1_label_atom_id
+_struct_conn.ptnr2_auth_asym_id
+_struct_conn.ptnr2_auth_comp_id
+_struct_conn.ptnr2_auth_seq_id
+_struct_conn.ptnr2_label_atom_id
+metalc_src metalc A GLY 5 N A HEM 201 FE
+)";
+    Structure s = MmcifDocument(text, "t").read_block(0);
+    ASSERT_EQ(s.connections.size(), 1u);
+    s.models[0].number = 1;
+    s.models.push_back(s.models[0]);
+    s.models[1].number = 2;
+    Residue hem;
+    hem.name = "HEM";
+    hem.seq_num = 201;
+    hem.het = true;
+    Atom fe;
+    fe.name = "FE";
+    fe.element = "FE";
+    hem.atoms.push_back(fe);
+    s.models[1].chains[0].residues.push_back(hem);
+    s.connections[0].p2.element = "FE";
+    std::ostringstream out;
+    write_mmcif_block(s, out);
+    EXPECT_EQ(parse_categories(out.str()).count("_oeio_conn_element"), 0u) << out.str();
+    const Structure back = MmcifDocument(out.str(), "w").read_block(0);
+    ASSERT_EQ(back.models.size(), 2u);
+    ASSERT_EQ(back.connections.size(), 1u);
+    EXPECT_EQ(back.connections[0].p2.element, "FE");
+}
+
+/// models[0] decides a partner atom's element; an atom it lacks takes the
+/// element of the first later model that has it.
+TEST(PartnerAtoms, FirstModelDecidesAndLaterModelsFillGaps) {
+    const auto atom = [](const std::string& name, const std::string& element) {
+        Atom a;
+        a.name = name;
+        a.element = element;
+        return a;
+    };
+    Residue hem;
+    hem.name = "HEM";
+    hem.seq_num = 201;
+    hem.atoms.push_back(atom("NA", "N"));
+    Model one;
+    one.number = 1;
+    one.chains.push_back({"A", {hem}});
+    Model two = one;
+    two.number = 2;
+    two.chains[0].residues[0].atoms[0].element = "C";
+    two.chains[0].residues[0].atoms.push_back(atom("FE", "FE"));
+    Structure s;
+    s.models = {one, two};
+    const PartnerAtoms partners(s);
+
+    ConnPartner p;
+    p.res = {"A", 201, ' ', "HEM"};
+    p.atom = "NA";
+    ASSERT_NE(partners.element_of(p), nullptr);
+    EXPECT_EQ(*partners.element_of(p), "N");
+    p.atom = "FE";
+    ASSERT_NE(partners.element_of(p), nullptr);
+    EXPECT_EQ(*partners.element_of(p), "FE");
+    p.atom = "CA";
+    EXPECT_EQ(partners.element_of(p), nullptr);
+    p.atom = "FE";
+    p.res.seq_num = 202;
+    EXPECT_EQ(partners.element_of(p), nullptr);
+}
+
 /// REMARK 350 can name author chains without atoms, which `asym_id_list`
 /// (label subchains only) cannot hold: absent chain B shares its id with
 /// chain A's water subchain B. `_oeio_assembly_chains` carries the author

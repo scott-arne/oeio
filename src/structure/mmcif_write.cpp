@@ -725,24 +725,6 @@ std::string written_value(const OutTable& t, const std::string& item) {
     return values.empty() ? std::string() : values[0];
 }
 
-/// Element of the atom the mmCIF reader resolves connection partner \p p
-/// to: the first atom of that residue and name in model order, as its
-/// ModelIndex keeps it (alternate locations are not told apart), else nullptr.
-const std::string* partner_atom_element(const Structure& s, const ConnPartner& p) {
-    for (const Model& m : s.models) {
-        for (const Chain& c : m.chains) {
-            if (c.auth_id != p.res.chain) continue;
-            for (const Residue& r : c.residues) {
-                if (r.seq_num != p.res.seq_num || r.icode != p.res.icode || r.name != p.res.name) continue;
-                for (const Atom& a : r.atoms) {
-                    if (a.name == p.atom) return &a.element;
-                }
-            }
-        }
-    }
-    return nullptr;
-}
-
 /// The header values a reader of the written block takes, for the title
 /// check: owned rows can carry extra items overriding the model's.
 struct WrittenHeader {
@@ -976,12 +958,16 @@ void write_private(const Structure& s, const WrittenHeader& header, const std::v
     // rules would not give (an absent HEM FE guessed "F" from " FE ") is
     // listed under the id the connection is written with.
     OutTable elements{"_oeio_conn_element", {"conn_id", "partner", "element"}, {}};
-    for (std::size_t i = 0; i < s.connections.size() && i < conn_ids.size(); ++i) {
-        const Connection& c = s.connections[i];
-        for (const auto& [partner, p] : {std::make_pair("1", &c.p1), std::make_pair("2", &c.p2)}) {
-            if (p->element == derived_conn_element(*p, partner_atom_element(s, *p))) continue;
-            elements.rows.push_back({cif_quote(conn_ids[i], "_oeio_conn_element.conn_id"), partner,
-                                     cif_quote(p->element, "_oeio_conn_element.element")});
+    if (!s.connections.empty()) {
+        // The reader's own index, so both sides resolve a partner to the same atom.
+        const PartnerAtoms partners(s);
+        for (std::size_t i = 0; i < s.connections.size() && i < conn_ids.size(); ++i) {
+            const Connection& c = s.connections[i];
+            for (const auto& [partner, p] : {std::make_pair("1", &c.p1), std::make_pair("2", &c.p2)}) {
+                if (p->element == derived_conn_element(*p, partners.element_of(*p))) continue;
+                elements.rows.push_back({cif_quote(conn_ids[i], "_oeio_conn_element.conn_id"), partner,
+                                         cif_quote(p->element, "_oeio_conn_element.element")});
+            }
         }
     }
     print_table(out, elements);

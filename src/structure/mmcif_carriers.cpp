@@ -794,5 +794,60 @@ std::string derived_conn_element(const ConnPartner& p, const std::string* atom_e
     return element_from_pdb_field(p.atom.size() >= 4 ? p.atom : fixed(" " + p.atom, 4));
 }
 
+namespace {
+
+/// PartnerAtoms::atom_key without its atom name, shared by a residue's atoms.
+std::string partner_residue_key(const std::string& chain, int seq, char icode, const std::string& name) {
+    std::string key = chain;
+    key += '|';
+    key += std::to_string(seq);
+    key += '|';
+    key += icode;
+    key += '|';
+    key += name;
+    key += '|';
+    return key;
+}
+
+}  // namespace
+
+PartnerAtoms::PartnerAtoms(const Structure& s) {
+    if (s.models.empty()) return;
+    // A partner names its atom by label_atom_id; models[0] decides the
+    // author name, and an atom it lacks takes one from a later model.
+    std::size_t atoms = 0;
+    for (const Chain& c : s.models[0].chains) {
+        for (const Residue& r : c.residues) atoms += r.atoms.size();
+    }
+    label_name.reserve(atoms);
+    element.reserve(atoms);
+    for (std::size_t mi = 0; mi < s.models.size(); ++mi) {
+        for (const Chain& c : s.models[mi].chains) {
+            for (const Residue& r : c.residues) {
+                const std::string prefix = partner_residue_key(c.auth_id, r.seq_num, r.icode, r.name);
+                for (const Atom& a : r.atoms) {
+                    std::string key = prefix + a.name;
+                    // Most atoms have no label name of their own, so
+                    // both maps take the same key.
+                    const bool own_label = !a.label_name.empty() && a.label_name != a.name;
+                    const bool added =
+                        label_name.emplace(own_label ? prefix + a.label_name : key, a.name).second;
+                    if (mi == 0 || added) element.emplace(std::move(key), a.element);
+                }
+            }
+        }
+    }
+}
+
+std::string PartnerAtoms::atom_key(const std::string& chain, int seq, char icode, const std::string& name,
+                                   const std::string& atom) {
+    return partner_residue_key(chain, seq, icode, name) + atom;
+}
+
+const std::string* PartnerAtoms::element_of(const ConnPartner& p) const {
+    const auto it = element.find(atom_key(p.res.chain, p.res.seq_num, p.res.icode, p.res.name, p.atom));
+    return it == element.end() ? nullptr : &it->second;
+}
+
 }  // namespace structure
 }  // namespace oeio

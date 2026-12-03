@@ -464,35 +464,19 @@ bool read_transform(const Table& t, std::size_t row, const std::string& matrix,
 struct ModelIndex {
     std::map<std::string, std::string> label_asym_chain;           ///< label_asym_id -> auth chain
     std::map<std::string, const Residue*> by_label;                ///< "asym|seq" -> residue
-    /// residue + Atom::name key -> element, from models[0], then for atoms
-    /// only a later model has, from the first model that has them
-    std::unordered_map<std::string, std::string> atom_element;
-    /// residue + label_atom_id key -> Atom::name, filled like atom_element
-    std::unordered_map<std::string, std::string> label_atom_name;
+    /// Connection partners' atoms, shared with the writer's
+    /// `_oeio_conn_element` check; set only when partners are read.
+    std::optional<PartnerAtoms> partners;
     std::map<std::string, const Chain*> residue_chain;             ///< "asym|seq" -> chain
     std::vector<std::pair<std::string, std::string>> entity_chain; ///< (entity, chain), first seen
     std::vector<std::pair<std::string, std::string>> entity_asym;  ///< (entity, label asym), first seen
 
-    static std::string atom_key(const std::string& chain, int seq, char icode,
-                                const std::string& name, const std::string& atom) {
-        return residue_key(chain, seq, icode, name) + atom;
-    }
-    /// atom_key without its atom name, shared by a residue's atoms.
-    static std::string residue_key(const std::string& chain, int seq, char icode, const std::string& name) {
-        std::string key = chain;
-        key += '|';
-        key += std::to_string(seq);
-        key += '|';
-        key += icode;
-        key += '|';
-        key += name;
-        key += '|';
-        return key;
-    }
-
-    /// \param partner_atoms fill atom_element and label_atom_name, which only
-    /// connection partners read; every atom of every model costs two keys.
+    /// \param partner_atoms build partners, which only connection partners
+    /// read; every atom of every model costs two keys.
     ModelIndex(const Structure& s, bool partner_atoms) {
+        // Before the early return: a block without atoms still reads its
+        // partners, which then resolve to nothing.
+        if (partner_atoms) partners.emplace(s);
         if (s.models.empty()) return;
         // Consecutive residues nearly always repeat the last pair noted, so
         // that check spares most scans of the list.
@@ -512,31 +496,6 @@ struct ModelIndex {
                 if (!r.entity_id.empty()) {
                     note(entity_chain, r.entity_id, c.auth_id);
                     if (!r.label_asym_id.empty()) note(entity_asym, r.entity_id, r.label_asym_id);
-                }
-            }
-        }
-        if (!partner_atoms) return;
-        // A partner names its atom by label_atom_id; models[0] decides the
-        // author name, and an atom it lacks takes one from a later model.
-        std::size_t atoms = 0;
-        for (const Chain& c : s.models[0].chains) {
-            for (const Residue& r : c.residues) atoms += r.atoms.size();
-        }
-        label_atom_name.reserve(atoms);
-        atom_element.reserve(atoms);
-        for (std::size_t mi = 0; mi < s.models.size(); ++mi) {
-            for (const Chain& c : s.models[mi].chains) {
-                for (const Residue& r : c.residues) {
-                    const std::string prefix = residue_key(c.auth_id, r.seq_num, r.icode, r.name);
-                    for (const Atom& a : r.atoms) {
-                        std::string key = prefix + a.name;
-                        // Most atoms have no label name of their own, so
-                        // both maps take the same key.
-                        const bool own_label = !a.label_name.empty() && a.label_name != a.name;
-                        const bool added =
-                            label_atom_name.emplace(own_label ? prefix + a.label_name : key, a.name).second;
-                        if (mi == 0 || added) atom_element.emplace(std::move(key), a.element);
-                    }
                 }
             }
         }
@@ -1267,9 +1226,9 @@ ConnPartner read_partner(const Table& t, std::size_t row, const std::string& n,
     // atoms by Atom::name (auth_atom_id): translate where the two differ and
     // file the label value so the written row keeps it.
     c.atom = t.str(row, p + "label_atom_id", "");
-    const auto named = index.label_atom_name.find(
-        ModelIndex::atom_key(c.res.chain, c.res.seq_num, c.res.icode, c.res.name, c.atom));
-    if (named != index.label_atom_name.end()) c.atom = named->second;
+    const auto named = index.partners->label_name.find(
+        PartnerAtoms::atom_key(c.res.chain, c.res.seq_num, c.res.icode, c.res.name, c.atom));
+    if (named != index.partners->label_name.end()) c.atom = named->second;
     c.alt_loc = first_char_or_space(t.str(row, x + "label_alt_id", ""));
     const std::string symmetry = t.str(row, p + "symmetry", "");
     c.symmetry = symmetry;
@@ -1282,9 +1241,7 @@ ConnPartner read_partner(const Table& t, std::size_t row, const std::string& n,
                 symmetry.empty() ||
                     (digits > 3 && symmetry == c.symmetry.substr(0, digits - 3) + "_" +
                                                    c.symmetry.substr(digits - 3)));
-    const auto el = index.atom_element.find(
-        ModelIndex::atom_key(c.res.chain, c.res.seq_num, c.res.icode, c.res.name, c.atom));
-    c.element = derived_conn_element(c, el == index.atom_element.end() ? nullptr : &el->second);
+    c.element = derived_conn_element(c, index.partners->element_of(c));
     return c;
 }
 
