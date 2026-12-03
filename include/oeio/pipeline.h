@@ -18,7 +18,10 @@ namespace oeio {
 
 /// \brief Pipe a MolRange into a Writer (rvalue Writer).
 ///
-/// Reads all molecules from the range and writes them to the writer.
+/// Reads all molecules from the range, writes them to the writer and closes
+/// it. Records the writer rejects do not stop the pipe; after the close, one
+/// warning reports how many there were ("oeio: N of M records were not
+/// written to <path>").
 ///
 /// \param range The molecule range to read from (rvalue).
 /// \param writer The writer to write to (rvalue).
@@ -26,7 +29,9 @@ OEIO_FLATTEN void operator|(MolRange&& range, Writer&& writer);
 
 /// \brief Pipe a MolRange into a Writer (lvalue Writer).
 ///
-/// Reads all molecules from the range and writes them to the writer.
+/// Reads all molecules from the range and writes them to the writer, which
+/// stays open. Records the writer rejects are reported in one warning at the
+/// end of the pipe, as for the rvalue overload.
 ///
 /// \param range The molecule range to read from (rvalue).
 /// \param writer The writer to write to (lvalue reference).

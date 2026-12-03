@@ -11,8 +11,8 @@ namespace oeio {
 // Writer
 // ============================================================================
 
-Writer::Writer(std::unique_ptr<MolSink> sink)
-    : sink_(std::move(sink)) {}
+Writer::Writer(std::unique_ptr<MolSink> sink, std::string path)
+    : sink_(std::move(sink)), path_(std::move(path)) {}
 
 Writer::~Writer() {
     close();
@@ -52,7 +52,7 @@ Writer write(const std::string& path) {
         throw FileError(
             "oeio: failed to create writer for '" + path + "'");
     }
-    return Writer(std::move(sink));
+    return Writer(std::move(sink), path);
 }
 
 Writer write(const std::string& path, std::any config) {
@@ -66,7 +66,7 @@ Writer write(const std::string& path, std::any config) {
         throw FileError(
             "oeio: failed to create writer for '" + path + "'");
     }
-    return Writer(std::move(sink));
+    return Writer(std::move(sink), path);
 }
 
 }  // namespace oeio

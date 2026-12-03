@@ -1,0 +1,184 @@
+#  Schrodinger Suite
+data_SCHRODINGER_STYLE
+# Synthetic fixture in the layout of a Schrodinger mmCIF export; coordinates
+# from OEChem/OMEGA conformers.
+_entry.id "SYNTHETIC - 1"
+_cell.entry_id "SYNTHETIC - 1"
+_cell.length_a 50.000
+_cell.length_b 50.000
+_cell.length_c 50.000
+_cell.angle_alpha 90.00
+_cell.angle_beta 90.00
+_cell.angle_gamma 90.00
+_cell.Z_PDB 1
+_space_group.name_H-M_alt 'P 1'
+_space_group.IT_number 1
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'SEGMENT A'
+2 polymer 'SEGMENT B'
+3 non-polymer 'ACETATE ION'
+loop_
+_struct_asym.id
+_struct_asym.entity_id
+A 1
+B 2
+C 3
+loop_
+_chem_comp.id
+_chem_comp.type
+_chem_comp.name
+ALA1 'L-peptide linking' ALANINE
+GLY  'peptide linking' GLYCINE
+CYS  'L-peptide linking' CYSTEINE
+SER1 'L-peptide linking' SERINE
+LIG  non-polymer 'ACETATE ION'
+loop_
+_chem_comp_atom.comp_id
+_chem_comp_atom.atom_id
+_chem_comp_atom.type_symbol
+_chem_comp_atom.charge
+ALA1 N   N  1   ALA1 CA  C  0   ALA1 C   C  0   ALA1 O   O  0
+ALA1 CB  C  0   ALA1 H1  H  0   ALA1 H2  H  0   ALA1 H3  H  0
+ALA1 HA  H  0   ALA1 HB1 H  0   ALA1 HB2 H  0   ALA1 HB3 H  0
+GLY  N   N  0   GLY  CA  C  0   GLY  C   C  0   GLY  O   O  0
+GLY  H   H  0   GLY  HA2 H  0   GLY  HA3 H  0
+CYS  N   N  0   CYS  CA  C  0   CYS  C   C  0   CYS  O   O  0
+CYS  CB  C  0   CYS  SG  S  0   CYS  H   H  0   CYS  HA  H  0
+CYS  HB2 H  0   CYS  HB3 H  0
+SER1 N   N  0   SER1 CA  C  0   SER1 C   C  0   SER1 O   O  0
+SER1 OXT O  0   SER1 CB  C  0   SER1 OG  O  0   SER1 H   H  0
+SER1 HA  H  0   SER1 HB2 H  0   SER1 HB3 H  0   SER1 HG  H  0
+SER1 HXT H  0
+LIG  C1  C  0   LIG  C2  C  0   LIG  O1  O  0   LIG  O2  O -1
+LIG  H21 H  0   LIG  H22 H  0   LIG  H23 H  0
+loop_
+_chem_comp_bond.comp_id
+_chem_comp_bond.atom_id_1
+_chem_comp_bond.atom_id_2
+_chem_comp_bond.value_order
+ALA1 N   CA  sing   ALA1 CA  C   sing   ALA1 C   O   doub
+ALA1 CA  CB  sing   ALA1 N   H1  sing   ALA1 N   H2  sing
+ALA1 N   H3  sing   ALA1 CA  HA  sing   ALA1 CB  HB1 sing
+ALA1 CB  HB2 sing   ALA1 CB  HB3 sing
+GLY  N   CA  sing   GLY  CA  C   sing   GLY  C   O   doub
+GLY  N   H   sing   GLY  CA  HA2 sing   GLY  CA  HA3 sing
+CYS  N   CA  sing   CYS  CA  C   sing   CYS  C   O   doub
+CYS  CA  CB  sing   CYS  CB  SG  sing   CYS  N   H   sing
+CYS  CA  HA  sing   CYS  CB  HB2 sing   CYS  CB  HB3 sing
+SER1 N   CA  sing   SER1 CA  C   sing   SER1 C   O   doub
+SER1 C   OXT sing   SER1 CA  CB  sing   SER1 CB  OG  sing
+SER1 N   H   sing   SER1 CA  HA  sing   SER1 CB  HB2 sing
+SER1 CB  HB3 sing   SER1 OG  HG  sing   SER1 OXT HXT sing
+LIG  C1  C2  sing   LIG  C1  O1  doub   LIG  C1  O2  sing
+LIG  C2  H21 sing   LIG  C2  H22 sing   LIG  C2  H23 sing
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+_entity_poly_seq.hetero
+1 1 ALA1 n
+1 2 GLY  n
+1 3 CYS  n
+2 1 CYS  n
+2 2 GLY  n
+2 3 SER1 n
+loop_
+_struct_conn.id
+_struct_conn.conn_type_id
+_struct_conn.ptnr1_label_asym_id
+_struct_conn.ptnr1_label_comp_id
+_struct_conn.ptnr1_label_seq_id
+_struct_conn.ptnr1_label_atom_id
+_struct_conn.ptnr2_label_asym_id
+_struct_conn.ptnr2_label_comp_id
+_struct_conn.ptnr2_label_seq_id
+_struct_conn.ptnr2_label_atom_id
+_struct_conn.pdbx_dist_value
+disulf1 disulf A CYS 3 SG B CYS 1 SG 2.050
+loop_
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.pdbx_formal_charge
+_atom_site.auth_atom_id
+_atom_site.auth_comp_id
+_atom_site.auth_seq_id
+_atom_site.auth_asym_id
+1   N N    . ALA1 A 1 1 ?   -4.113   -6.027   -4.360  1 N    ALA 45  R
+2   C CA   . ALA1 A 1 1 ?   -4.598   -5.850   -5.759  0 CA   ALA 45  R
+3   C C    . ALA1 A 1 1 ?   -4.294   -4.447   -6.252  0 C    ALA 45  R
+4   O O    . ALA1 A 1 1 ?   -5.101   -3.524   -6.165  0 O    ALA 45  R
+5   C CB   . ALA1 A 1 1 ?   -6.091   -6.135   -5.784  0 CB   ALA 45  R
+6   H H1   . ALA1 A 1 1 ?   -4.855   -6.408   -3.768  0 H1   ALA 45  R
+7   H H2   . ALA1 A 1 1 ?   -3.816   -5.131   -3.967  0 H2   ALA 45  R
+8   H H3   . ALA1 A 1 1 ?   -3.318   -6.670   -4.334  0 H3   ALA 45  R
+9   H HA   . ALA1 A 1 1 ?   -4.051   -6.582   -6.362  0 HA   ALA 45  R
+10  H HB1  . ALA1 A 1 1 ?   -6.642   -5.406   -5.182  0 HB1  ALA 45  R
+11  H HB2  . ALA1 A 1 1 ?   -6.483   -6.089   -6.805  0 HB2  ALA 45  R
+12  H HB3  . ALA1 A 1 1 ?   -6.313   -7.136   -5.394  0 HB3  ALA 45  R
+13  N N    . GLY  A 1 2 ?   -3.022   -4.346   -6.794  0 N    GLY 46  R
+14  C CA   . GLY  A 1 2 ?   -2.483   -3.117   -7.333  0 CA   GLY 46  R
+15  C C    . GLY  A 1 2 ?   -1.773   -2.349   -6.239  0 C    GLY 46  R
+16  O O    . GLY  A 1 2 ?   -1.179   -2.892   -5.311  0 O    GLY 46  R
+17  H H    . GLY  A 1 2 ?   -2.425   -5.168   -6.816  0 H    GLY 46  R
+18  H HA2  . GLY  A 1 2 ?   -3.314   -2.533   -7.740  0 HA2  GLY 46  R
+19  H HA3  . GLY  A 1 2 ?   -1.776   -3.365   -8.129  0 HA3  GLY 46  R
+20  N N    . CYS  A 1 3 ?   -1.847   -0.980   -6.449  0 N    CYS 47  R
+21  C CA   . CYS  A 1 3 ?   -1.218   -0.012   -5.579  0 CA   CYS 47  R
+22  C C    . CYS  A 1 3 ?   -2.299    0.831   -4.922  0 C    CYS 47  R
+23  O O    . CYS  A 1 3 ?   -2.109    1.687   -4.067  0 O    CYS 47  R
+24  C CB   . CYS  A 1 3 ?   -0.180    0.830   -6.329  0 CB   CYS 47  R
+25  S SG   . CYS  A 1 3 ?    1.131   -0.135   -7.151  0 SG   CYS 47  R
+26  H H    . CYS  A 1 3 ?   -2.368   -0.641   -7.253  0 H    CYS 47  R
+27  H HA   . CYS  A 1 3 ?   -0.715   -0.578   -4.786  0 HA   CYS 47  R
+28  H HB2  . CYS  A 1 3 ?    0.316    1.519   -5.637  0 HB2  CYS 47  R
+29  H HB3  . CYS  A 1 3 ?   -0.673    1.441   -7.093  0 HB3  CYS 47  R
+30  N N    . CYS  B 2 1 ?    5.962   -2.384   -9.191  0 N    CYS 60  R
+31  C CA   . CYS  B 2 1 ?    5.419   -1.317   -8.390  0 CA   CYS 60  R
+32  C C    . CYS  B 2 1 ?    6.306   -1.130   -7.162  0 C    CYS 60  R
+33  O O    . CYS  B 2 1 ?    6.851   -2.066   -6.580  0 O    CYS 60  R
+34  C CB   . CYS  B 2 1 ?    3.941   -1.529   -8.046  0 CB   CYS 60  R
+35  S SG   . CYS  B 2 1 ?    3.181   -0.135   -7.151  0 SG   CYS 60  R
+36  H H    . CYS  B 2 1 ?    6.928   -2.171   -9.449  0 H    CYS 60  R
+37  H HA   . CYS  B 2 1 ?    5.506   -0.413   -9.006  0 HA   CYS 60  R
+38  H HB2  . CYS  B 2 1 ?    3.826   -2.424   -7.424  0 HB2  CYS 60  R
+39  H HB3  . CYS  B 2 1 ?    3.357   -1.684   -8.959  0 HB3  CYS 60  R
+40  N N    . GLY  B 2 2 ?    6.395    0.201   -6.778  0 N    GLY 61  R
+41  C CA   . GLY  B 2 2 ?    7.155    0.635   -5.628  0 CA   GLY 61  R
+42  C C    . GLY  B 2 2 ?    8.235    1.601   -6.067  0 C    GLY 61  R
+43  O O    . GLY  B 2 2 ?    8.373    1.976   -7.228  0 O    GLY 61  R
+44  H H    . GLY  B 2 2 ?    5.945    0.915   -7.343  0 H    GLY 61  R
+45  H HA2  . GLY  B 2 2 ?    7.595   -0.250   -5.159  0 HA2  GLY 61  R
+46  H HA3  . GLY  B 2 2 ?    6.477    1.130   -4.928  0 HA3  GLY 61  R
+47  N N    . SER1 B 2 3 ?    9.001    2.028   -4.991  0 N    SER 62  R
+48  C CA   . SER1 B 2 3 ?   10.075    2.987   -5.119  0 CA   SER 62  R
+49  C C    . SER1 B 2 3 ?   11.389    2.320   -5.493  0 C    SER 62  R
+50  O O    . SER1 B 2 3 ?   12.484    2.804   -5.226  0 O    SER 62  R
+51  O OXT  . SER1 B 2 3 ?   11.258    1.148   -6.158  0 OXT  SER 62  R
+52  C CB   . SER1 B 2 3 ?   10.222    3.818   -3.848  0 CB   SER 62  R
+53  O OG   . SER1 B 2 3 ?    9.178    4.782   -3.769  0 OG   SER 62  R
+54  H H    . SER1 B 2 3 ?    8.797    1.649   -4.071  0 H    SER 62  R
+55  H HA   . SER1 B 2 3 ?    9.797    3.638   -5.956  0 HA   SER 62  R
+56  H HB2  . SER1 B 2 3 ?   11.178    4.351   -3.841  0 HB2  SER 62  R
+57  H HB3  . SER1 B 2 3 ?   10.167    3.184   -2.957  0 HB3  SER 62  R
+58  H HG   . SER1 B 2 3 ?    9.319    5.279   -2.947  0 HG   SER 62  R
+59  H HXT  . SER1 B 2 3 ?   12.105    0.719   -6.407  0 HXT  SER 62  R
+60  C C1   . LIG  C 3 . ?   23.277   -0.477    0.093  0 C1   LIG 401 R
+61  C C2   . LIG  C 3 . ?   24.527    0.347   -0.066  0 C2   LIG 401 R
+62  O O1   . LIG  C 3 . ?   23.427   -1.714    0.337  0 O1   LIG 401 R
+63  O O2   . LIG  C 3 . ?   22.168    0.129   -0.035 -1 O2   LIG 401 R
+64  H H21  . LIG  C 3 . ?   24.854    0.767    0.894  0 H21  LIG 401 R
+65  H H22  . LIG  C 3 . ?   25.363   -0.244   -0.462  0 H22  LIG 401 R
+66  H H23  . LIG  C 3 . ?   24.386    1.190   -0.755  0 H23  LIG 401 R

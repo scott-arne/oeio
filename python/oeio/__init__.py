@@ -575,8 +575,14 @@ from .oeio import (
     _mol_from_string,
     _mol_to_bytes,
     _mol_from_bytes,
+    _mol_to_string_token,
+    _mol_from_string_token,
+    _mol_to_bytes_token,
+    _mol_from_bytes_token,
     _resolve_format,
     _NEEDS_DATA_REATTACH,
+    _reattach_structure_data,
+    _write_bridged,
 )
 
 
@@ -778,6 +784,22 @@ def _as_format_code(format):
     return int(format)
 
 
+def _is_mmcif_token(format):
+    """Whether ``format`` selects oeio's mmCIF adapter.
+
+    Matches the C++ ``is_mmcif_token``: ``"cif"`` or ``"mmcif"`` in any case,
+    with an optional leading dot. ``OEFormat_*`` integers never match, so
+    ``OEFormat_MMCIF`` keeps reaching OEChem's own mmCIF support.
+
+    :param format: A format token or an ``OEFormat_*`` integer.
+    :returns: ``True`` for an mmCIF token.
+    """
+    if not isinstance(format, str):
+        return False
+    token = format[1:] if format.startswith(".") else format
+    return token.lower() in ("cif", "mmcif")
+
+
 def _new_mol(mol_type):
     """Validate ``mol_type`` and return a fresh instance.
 
@@ -798,13 +820,16 @@ def to_bytes(mol, format="oeb", flavor=None, gzip=False):
 
     :param mol: The molecule to serialize (single- or multi-conformer).
     :param format: Format token or ``OEFormat_*`` int; defaults to ``"oeb"``.
+        The tokens ``"cif"`` and ``"mmcif"`` use oeio's mmCIF converter.
     :param flavor: Output flavor; ``None`` uses the per-format default.
     :param gzip: Whether to gzip-compress the output.
     :returns: The serialized bytes.
     :raises FormatError: If the format is not writeable.
     """
-    fmt = _as_format_code(format)
     fl = 0 if flavor is None else int(flavor)
+    if _is_mmcif_token(format):
+        return _write_bridged(mol, _mol_to_bytes_token, format, fl, bool(gzip))
+    fmt = _as_format_code(format)
     if _NEEDS_DATA_REATTACH:
         # Static build: serialize directly through OpenEye's Python oechem so all
         # molecule data (incl. SD tags) round-trips under the one shared registry.
@@ -822,6 +847,7 @@ def from_bytes(data, format="oeb", flavor=None, gzip=False, mol_type=None):
 
     :param data: The bytes to parse (first record only).
     :param format: Format token or ``OEFormat_*`` int; defaults to ``"oeb"``.
+        The tokens ``"cif"`` and ``"mmcif"`` use oeio's mmCIF converter.
     :param flavor: Input flavor; ``None`` uses the per-format default.
     :param gzip: Whether the input is gzip-compressed.
     :param mol_type: Molecule class to return; defaults to ``oechem.OEMol``.
@@ -832,8 +858,14 @@ def from_bytes(data, format="oeb", flavor=None, gzip=False, mol_type=None):
     from openeye import oechem
 
     mol = _new_mol(oechem.OEMol if mol_type is None else mol_type)
-    fmt = _as_format_code(format)
     fl = 0 if flavor is None else int(flavor)
+    if _is_mmcif_token(format):
+        if not _mol_from_bytes_token(mol, data, format, fl, bool(gzip)):
+            raise FormatError("oeio: failed to parse molecule from bytes")
+        if _NEEDS_DATA_REATTACH:
+            _reattach_structure_data(mol)
+        return mol
+    fmt = _as_format_code(format)
     if _NEEDS_DATA_REATTACH:
         # Static build: read directly through oechem (one registry, full fidelity).
         if not oechem.OEIsReadable(fmt):
@@ -853,8 +885,13 @@ def from_bytes_into(mol, data, format="oeb", flavor=None, gzip=False):
     :param mol: The molecule to populate.
     :returns: ``True`` if a molecule was read, ``False`` otherwise.
     """
-    fmt = _as_format_code(format)
     fl = 0 if flavor is None else int(flavor)
+    if _is_mmcif_token(format):
+        ok = _mol_from_bytes_token(mol, data, format, fl, bool(gzip))
+        if ok and _NEEDS_DATA_REATTACH:
+            _reattach_structure_data(mol)
+        return ok
+    fmt = _as_format_code(format)
     if _NEEDS_DATA_REATTACH:
         from openeye import oechem
 
@@ -869,13 +906,16 @@ def to_string(mol, format, flavor=None):
     """Serialize a single molecule to a text ``str`` (uncompressed).
 
     :param mol: The molecule to serialize.
-    :param format: Format token or ``OEFormat_*`` int (required).
+    :param format: Format token or ``OEFormat_*`` int (required). The tokens
+        ``"cif"`` and ``"mmcif"`` use oeio's mmCIF converter.
     :param flavor: Output flavor; ``None`` uses the per-format default.
     :returns: The serialized text.
     :raises FormatError: If the format is not writeable.
     """
-    fmt = _as_format_code(format)
     fl = 0 if flavor is None else int(flavor)
+    if _is_mmcif_token(format):
+        return _write_bridged(mol, _mol_to_string_token, format, fl)
+    fmt = _as_format_code(format)
     if _NEEDS_DATA_REATTACH:
         # Static build: serialize directly through oechem (full fidelity).
         from openeye import oechem
@@ -891,7 +931,8 @@ def from_string(data, format, flavor=None, mol_type=None):
     """Deserialize a single molecule from a text ``str``.
 
     :param data: The text to parse (first record only).
-    :param format: Format token or ``OEFormat_*`` int (required).
+    :param format: Format token or ``OEFormat_*`` int (required). The tokens
+        ``"cif"`` and ``"mmcif"`` use oeio's mmCIF converter.
     :param flavor: Input flavor; ``None`` uses the per-format default.
     :param mol_type: Molecule class to return; defaults to ``oechem.OEMol``.
     :returns: A new molecule of ``mol_type``.
@@ -900,8 +941,14 @@ def from_string(data, format, flavor=None, mol_type=None):
     from openeye import oechem
 
     mol = _new_mol(oechem.OEMol if mol_type is None else mol_type)
-    fmt = _as_format_code(format)
     fl = 0 if flavor is None else int(flavor)
+    if _is_mmcif_token(format):
+        if not _mol_from_string_token(mol, data, format, fl):
+            raise FormatError("oeio: failed to parse molecule from string")
+        if _NEEDS_DATA_REATTACH:
+            _reattach_structure_data(mol)
+        return mol
+    fmt = _as_format_code(format)
     if _NEEDS_DATA_REATTACH:
         # Static build: read directly through oechem (one registry, full fidelity).
         if not oechem.OEIsReadable(fmt):
@@ -920,8 +967,13 @@ def from_string_into(mol, data, format, flavor=None):
 
     :returns: ``True`` if a molecule was read, ``False`` otherwise.
     """
-    fmt = _as_format_code(format)
     fl = 0 if flavor is None else int(flavor)
+    if _is_mmcif_token(format):
+        ok = _mol_from_string_token(mol, data, format, fl)
+        if ok and _NEEDS_DATA_REATTACH:
+            _reattach_structure_data(mol)
+        return ok
+    fmt = _as_format_code(format)
     if _NEEDS_DATA_REATTACH:
         from openeye import oechem
 

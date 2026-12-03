@@ -3,6 +3,9 @@ cmake_minimum_required(VERSION 3.16)
 if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
 endif()
+if(POLICY CMP0169)
+    cmake_policy(SET CMP0169 OLD)
+endif()
 
 project(oeio VERSION 0.6.2 LANGUAGES CXX)
 
@@ -38,6 +41,20 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(cmake_openeye)
 list(APPEND CMAKE_MODULE_PATH "${cmake_openeye_SOURCE_DIR}")
+
+# gemmi supplies the CIF tokenizer only (gemmi/cif.hpp + bundled PEGTL), which
+# is header-only; its compiled library is never built. Populate without
+# add_subdirectory so gemmi's own targets and options stay out of the build.
+FetchContent_Declare(
+    gemmi
+    GIT_REPOSITORY https://github.com/project-gemmi/gemmi.git
+    GIT_TAG v0.7.5
+    GIT_SHALLOW TRUE
+)
+FetchContent_GetProperties(gemmi)
+if(NOT gemmi_POPULATED)
+    FetchContent_Populate(gemmi)
+endif()
 
 if(OEIO_BUILD_PYTHON)
     find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
@@ -84,11 +101,31 @@ set(OEIO_SOURCES
     src/cube_handler.cpp
     src/fchk_reader.cpp
     src/fchk_handler.cpp
+    src/mmcif_handler.cpp
+    src/structure/structure.cpp
+    src/structure/pdb_format.cpp
+    src/structure/pdb_records.cpp
+    src/structure/pdb_records_crystal.cpp
+    src/structure/pdb_records_entity.cpp
+    src/structure/pdb_records_seq.cpp
+    src/structure/pdb_records_het.cpp
+    src/structure/pdb_records_annot.cpp
+    src/structure/pdb_records_remark.cpp
+    src/structure/cif_table.cpp
+    src/structure/mmcif_carriers.cpp
+    src/structure/mmcif_read.cpp
+    src/structure/mmcif_read_meta.cpp
+    src/structure/mmcif_write.cpp
+    src/structure/mmcif_write_meta.cpp
+    src/structure/oemol_to.cpp
+    src/structure/oemol_from.cpp
 )
 
 add_library(oeio ${OEIO_SOURCES})
 
 set_target_properties(oeio PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+target_include_directories(oeio PRIVATE ${gemmi_SOURCE_DIR}/include)
 
 target_include_directories(oeio
     PUBLIC
@@ -100,6 +137,13 @@ target_link_libraries(oeio
     PUBLIC
         OpenEye::OEChem
         OpenEye::OEGrid
+        OpenEye::OEBio
+    PRIVATE
+        # The mmCIF reader verifies gzip input with zlib. FindOpenEye already
+        # defines ZLIB::ZLIB because OEPlatform links it. BUILD_INTERFACE keeps
+        # install(EXPORT) working on Windows, where ZLIB::ZLIB aliases the
+        # unexported FetchContent target zlibstatic.
+        $<BUILD_INTERFACE:ZLIB::ZLIB>
 )
 
 # Tests

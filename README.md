@@ -21,16 +21,60 @@ a `.gz` variant (`x.SDF.gz` opens like `x.sdf`). Common ones:
 | SMILES | `.smi`, `.ism`, `.can`, `.usm`, `.cxsmiles` | read, write |
 | MOL2 | `.mol2`, `.mol2h`, `.syb` | read, write |
 | PDB | `.pdb`, `.ent` | read, write |
-| mmCIF / CIF | `.cif`, `.mmcif` | read, write |
+| mmCIF / CIF | `.cif`, `.mmcif` | read, write (oeio native; small-molecule CIF reads through OEChem) |
 | CSV, JSON, XYZ, InChI | `.csv`, `.json`, `.xyz`, `.inchi` | read, write |
 | MDL RDF, ISIS sketch | `.rdf`, `.rd`, `.skc` | read only |
 | Formula, SLN, InChIKey, MOPAC | `.mf`, `.sln`, `.inchikey`, `.mopac` | write only |
 
 Opening a read-only format for writing, or a write-only format for reading,
-raises `FormatError`, and nothing is written. OEChem names mmCIF files `.cif`
-and has no `.mmcif`, so oeio opens `.mmcif` as mmCIF. oeio's own handlers add
+raises `FormatError`, and nothing is written. oeio's own handlers add
 Gaussian CUBE (`.cube`, `.cub`; read and write) and FCHK (`.fchk`, `.fch`; read
 only).
+
+oeio reads and writes mmCIF (`.cif`, `.mmcif`, and `.gz` variants) with its own
+handler rather than OEChem's. It reads Schrodinger files, keeps PDB data pairs
+and the OEChem MMCIF block on the molecule, and writes private `_oeio_*`
+categories for data that the standard categories cannot hold. A PDB file
+read by OEChem, written as mmCIF, read back and written as PDB gives the same
+records as OEChem's own PDB -> PDB, for wwPDB files and those from other
+writers (Maestro, MOE, Phenix, docking programs) alike, except MASTER and END
+(OEChem's PDB writer regenerates them), ANISOU (OEChem's PDB reader drops
+it) and the first `COMPND MOLECULE` line, which keeps the source's trailing
+`;` that OEChem's PDB reader drops. Header records come back in wwPDB order, and free text may wrap
+differently. The private categories are written only when needed: a wwPDB
+block read and written through `oeio::structure` gains none. A block written
+from a molecule carries the molecule's bonds in `_oeio_bond`, so a wwPDB file
+read and written with `oeio.read` and `oeio.write` gains that category. A
+block written from a molecule read from PDB can also carry `_oeio_pdb_record`
+for PDB records no adapter decoded and the `_oeio_structure` flags the reader
+cannot derive. Set `format = OEFormat::MMCIF` to use OEChem's reader and
+writer instead, and note that `conf_test` is ignored for mmCIF.
+
+- Each model of each data block is one record. Only the first model of a block
+  carries the header (title, PDB data pairs, MMCIF block).
+- A block that fails to convert makes `next()` return false; `try_next`
+  reports a record error and moves on to the next block.
+- A model whose atoms all have alternate locations other than ' ', 'A' or '1'
+  is skipped, so ligands present only as alt-loc B are dropped by default. The
+  ALTLOC input flavor keeps every alternate.
+- A syntax error, or a truncated or corrupt gzip file, is a `FormatError` at
+  open. OEChem used to read a shortened file silently.
+- A file with no `_atom_site` item (small-molecule CIF) is read by OEChem's CIF
+  reader.
+- Each molecule is written as one data block, and a multi-conformer molecule
+  is one block with one model per conformer. A molecule whose values CIF
+  cannot hold is not written: `append` returns false with a warning and the
+  earlier blocks stay intact. A write or flush failure warns, and every later
+  append returns false.
+- The serialization tokens `"cif"` and `"mmcif"` (any case, optional leading
+  dot) use this handler; the numeric `OEFormat::MMCIF` still uses OEChem.
+- On static builds (Windows wheels), PDB data pairs and the MMCIF block cross
+  between C++ and Python on read and write, for every output format.
+- `oeio::structure::Structure` is the format-neutral model behind the handler,
+  with PDB-record and OEMol bridges. A Structure marked headerless (made from a
+  molecule with no title, PDB data or MMCIF block) keeps that flag when header
+  fields are edited afterwards, so clear `meta.headerless` after adding a
+  header by hand.
 
 Additional formats can be added through the plugin system (see
 [Registering Format Plugins](#registering-format-plugins)).
@@ -59,16 +103,19 @@ Prerequisites:
   editable import fails with `cannot open shared object file`.
 - Python >= 3.11
 
-Configure and build:
+Configure and build. The tracked presets carry no machine paths: set
+`OPENEYE_ROOT` in the environment and pass the Python interpreter that has
+`openeye-toolkits` installed. The default shared build links the libraries
+that package ships, and configuring fails with `openeye-toolkits Python
+package not found` when CMake finds another interpreter first.
 
 ```bash
-cmake --preset debug
+OPENEYE_ROOT=/path/to/openeye/toolkits cmake --preset debug -DPython3_EXECUTABLE=/path/to/env/bin/python
 cmake --build build-debug
 ```
 
-The tracked presets carry no machine paths. Set `OPENEYE_ROOT` in the
-environment, or create a `CMakeUserPresets.json` (gitignored) that inherits a
-tracked preset:
+Or create a `CMakeUserPresets.json` (gitignored) that inherits a tracked
+preset:
 
 ```json
 {
@@ -86,11 +133,32 @@ tracked preset:
 }
 ```
 
-Install the Python package for development:
+Install the Python package for development, with the `pip` of that same
+interpreter. The editable install links `python/`, where the CMake build
+above places the extension module, so build first; without it `import oeio`
+fails with `No module named 'oeio.oeio'`.
 
 ```bash
-pip install --config-settings editable_mode=compat -e python/
+/path/to/env/bin/python -m pip install --config-settings editable_mode=compat -e python/
 ```
+
+Building a wheel from the repository root needs the OpenEye toolkits at
+configure time. The C++ SDK headers always come from
+`OPENEYE_ROOT`, set in the environment or passed as
+`-C cmake.define.OPENEYE_ROOT=/path/to/openeye/toolkits`. The default shared
+build also links the libraries that the `openeye-toolkits` package ships, so
+that package has to be installed for the interpreter that runs the build; a
+static build (`-C cmake.define.OPENEYE_USE_SHARED=OFF`) links the SDK's own
+libraries from `OPENEYE_ROOT` instead and does not need it. `openeye-toolkits`
+is deliberately not in `build-system.requires`, so an isolated build
+environment does not have it: for the shared build, install it next to the
+build requirements and turn isolation off (`pip install --no-build-isolation`,
+`uv build --no-build-isolation`), as `scripts/build_python.py` does.
+
+`uv build` also needs `--python` naming a supported interpreter: one that
+`openeye-toolkits` ships wheels for (Python 3.11 or newer for 2026.1) and,
+without isolation, the one it is installed for, for example
+`uv build --python /path/to/env/bin/python --no-build-isolation`.
 
 ## Usage
 

@@ -7,7 +7,7 @@ name = "oeio"
 version = "0.6.2"
 description = "Modular package for deploying new readers and writers for the OpenEye Toolkits"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt", "LICENSES/*.txt"]
 # The floor is set by openeye-toolkits, not by anything in this package: 2026.1
 # is the first release with py314 wheels and the first to drop py310, and the
 # extension links its OpenEye shared libraries by versioned soname, so the

@@ -694,6 +694,10 @@ class TestExtensionCoverage:
         # Hold the FormatInfo: .extensions is a non-owning view into it.
         info = next(f for f in oeio.formats() if f.name == "OEChem")
         registered = set(info.extensions)
+        mmcif = next(f for f in oeio.formats() if f.name == "mmCIF")
+        # ".cif" belongs to oeio's mmCIF handler, which hands small-molecule
+        # CIF back to OEChem.
+        registered |= {e for e in mmcif.extensions if e in (".cif", ".cif.gz")}
         for fmt in range(1, oechem.OEFormat_MAXFORMAT):
             for ext in oechem.OEGetFormatExtension(fmt).split(","):
                 assert f".{ext}" in registered

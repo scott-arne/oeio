@@ -1,0 +1,1168 @@
+# Design: Native mmCIF Reader/Writer on a Format-Neutral Structure Model
+
+- **Date:** 2026-11-30
+- **Status:** Approved in brainstorming (pending spec review)
+- **Scope:** Replace OEChem's mmCIF reading and writing for `.cif`/`.mmcif`
+  (and `.gz`) with an oeio implementation built on a new format-neutral
+  `oeio::Structure` model, using gemmi's header-only CIF tokenizer.
+- **Target version:** next minor release (0.7.0); the version bump itself is
+  not part of this work.
+- **Revised:** 2026-12-02, to match the implementation: the plan's
+  corrections and the decisions taken while executing it are folded into the
+  sections they change.
+
+## Decisions
+
+- **Lossless scope: structural record set plus an oeio mmCIF writer.** PDB ->
+  oeio mmCIF -> PDB must preserve the atom records and the structural header
+  records listed in section 3. Rejected: reader-only (OEChem's own mmCIF
+  writer drops TITLE, COMPND, SOURCE, HELIX, SHEET and more, so no reader can
+  make that round trip lossless); regenerating every REMARK, JRNL and REVDAT
+  from real mmCIF categories (a re-implementation of wwPDB's maxit with a
+  long tail of edge cases).
+- **gemmi is used for its header-only CIF tokenizer only.** FetchContent pins
+  gemmi `v0.7.5`; oeio includes `gemmi/cif.hpp` (with its bundled PEGTL) in
+  `.cpp` files only. oeio writes its own mmCIF interpretation, PDB-record
+  codec and mmCIF writer, following gemmi's behaviour without copying its
+  code, so oeio's own sources stay MIT (gemmi is MPL-2.0, file-level
+  copyleft). Distributing compiled gemmi headers carries MPL notice and
+  source-availability duties, handled in section 8.5. Rejected: linking
+  gemmi's compiled library and converting through `gemmi::Structure` (double
+  conversion, no COMPND/SOURCE/SEQADV/FORMUL, larger wheels); a hand-written
+  tokenizer (CIF lexing edge cases become oeio's to maintain).
+- **A typed, format-neutral intermediate model (`oeio::Structure`).** Every
+  format converts to and from `Structure`; one bridge converts between
+  `Structure` and OEMol. Later formats (an oeio PDB reader/writer, PQR,
+  mmJSON, BinaryCIF) add only an adapter. Rejected: building the OEMol
+  directly from the CIF document with per-family codecs (smaller, but no
+  reusable model); a fingerprint overlay that writes unedited categories back
+  verbatim (more bookkeeping; can be added later on top of this design).
+- **`.cif` and `.mmcif` are owned by oeio in both directions.** Reading
+  classifies the document and hands small-molecule CIF to OEChem; writing
+  always produces oeio mmCIF. Rejected: keeping OEChem's writer for `.cif`
+  (PDB -> `.cif` -> PDB would stay lossy); opt-in only (every caller would
+  have to change).
+- **Private `_oeio_pdb_record` category for unmapped PDB records.** PDB
+  records no adapter maps (REMARK 3, REMARK 200, JRNL, REVDAT, ...) are
+  written verbatim into this category and restored on read, so PDB -> oeio
+  mmCIF -> PDB is lossless for every record except the two OEChem's PDB
+  writer regenerates (MASTER, END). The private rows hold only records no
+  adapter decoded, so every row is restored on read. ANISOU records do not
+  take part: OEChem's PDB reader drops them (section 11). Rejected: dropping
+  unmapped records (loses data on the round trip oeio controls end to end).
+- **Metadata is attached to the OEMol twice.** PDB data pairs
+  (`OEAddPDBData`) for PDB writers and seqresolver-style consumers, and the
+  non-coordinate categories as the OEChem MMCIF block (`OESetMMCIFData`), as
+  OEChem's own mmCIF reader stores them. OEChem's PDB writer uses the pairs
+  and its mmCIF consumers use the block, without duplication (verified with
+  OEChem 2026.1). Rejected: pairs only (breaks `OECIFData` consumers); block
+  only (OEChem regenerates a partial PDB header from it).
+- **On write, PDB pairs are authoritative for modelled fields of mapped
+  record families.** The MMCIF block is read first; when a molecule carries
+  any PDB pairs, they then replace every mapped family's modelled fields, so
+  caller edits (for example, seqresolver adding SEQRES) are honoured and
+  deletions stay deleted, while unmodelled items and unmapped categories
+  from the block survive (section 7.1). A molecule with only an MMCIF block
+  uses the block for everything. The pairs replace the block's families only
+  when they differ from the PDB view of the block, so an unedited mmCIF ->
+  OEMol -> mmCIF keeps the block's rows as they were. Rejected: per-family
+  fallback to the block (resurrects deleted data); ignoring the block's mapped
+  categories entirely (loses unmodelled items on mmCIF -> OEMol -> mmCIF).
+- **Topology reproduces OEChem's PDB-reader pipeline, then overlays file
+  templates.** The pipeline in section 5.4 was verified to reproduce OEChem's
+  PDB reader exactly (bonds, orders, charges, implicit H, rings, secondary
+  structure) on 1CRN and 3HTB. File templates that charge every atom then
+  override the residues they cover, and `_struct_conn` disulf and covale
+  links add inter-residue bonds. Revised during implementation: charge-less
+  templates (wwPDB entries copy them from the chemical component dictionary)
+  are data only, and metalc links are not bonds, since either one made wwPDB
+  reads diverge from OEChem's PDB reader. A model that records its exact
+  chemistry (`_oeio_bond`, section 7.3) skips perception instead (section
+  5.4). Rejected: a private "write PDB text, read with OEChem" pass (the
+  workaround this work replaces; discards explicit bond orders).
+- **Model numbers follow OEChem's PDB reader.** A single-model structure
+  from a third-party mmCIF gets model number 0 (OEChem's mmCIF reader sets 1,
+  which makes OEChem's PDB writer emit MODEL/ENDMDL the original PDB lacks).
+  The oeio writer marks files whose model numbers are explicit so they
+  survive the round trip (section 7.1).
+- **The writer always emits chemical-component templates.** `_chem_comp`,
+  `_chem_comp_atom` and `_chem_comp_bond` are written for every component
+  that has a template. Revised during implementation: only non-polymer
+  residues get collision-free variant `label_comp_id`s where instances of one
+  component differ, each with a charged template built from the molecule
+  (section 7.1); polymer and branched residues keep their names, so termini
+  and edited residues are not renamed, and their exact chemistry travels in
+  `_oeio_bond`. A charge-less template read from a file stays charge-less.
+  `auth_comp_id` keeps the standard name.
+- **"Lossless" means equal logical records in canonical order, not identical
+  bytes.** Free-text records are compared after joining continuations and
+  collapsing whitespace, because other writers wrap text differently from
+  wwPDB; both sides are put in wwPDB canonical record order before
+  comparison, because `Structure` stores records by meaning, not by source
+  position. Section 9.2 gives the exact rule.
+- **mmCIF -> mmCIF is value-preserving for metadata, not byte-preserving.**
+  Unmapped categories keep their names, attribute order, row order and raw
+  values; unmodelled items of the section 6.1 metadata carriers survive by
+  row key; loop-versus-pair layout, quoting, whitespace and position in the
+  file may change. Coordinate and template categories are regenerated from
+  the molecule, which is their authority, so their unmodelled columns are
+  not kept (section 6.1). Rejected: row-keyed preservation for atom-level
+  categories (atoms are added, deleted and reordered by callers, so atom
+  rows have no stable key).
+- **`conf_test` is not supported by the oeio mmCIF reader.** Each model is
+  its own record; a non-default `conf_test` warns once per reader. Grouping
+  NMR models into conformers needs compatibility rules this work does not
+  need. The `format = OEFormat::MMCIF` escape hatch keeps OEChem's behaviour.
+- **Naming follows oeio's existing style.** New code uses lower_snake_case
+  methods and free functions and PascalCase types, matching
+  `MolSource::next` and `FormatHandler::make_reader`. The user approved this
+  over the global PascalCase-method convention during brainstorming.
+- **Delivery in four stages within one plan.** Stage order in section 10;
+  each stage ends with its own tests passing. A fifth stage, for the final
+  review's findings, and a sixth, for the backlog the final review left
+  (section 10.1), were added during execution.
+- **Static (Windows) builds bridge PDB pairs and the MMCIF block across the
+  two OpenEye registries.** Added during planning: on a static link, data
+  set in C++ is invisible to Python's `oechem` and vice versa, so the reader
+  would lose its PDB metadata on Windows. The SWIG layer moves PDB pairs and
+  the MMCIF block across as strings on every read, write and mmCIF
+  serialization, for every format (section 8.6). Rejected: documenting the
+  limitation (Windows users would not get the fix this work exists for).
+- **A non-wwPDB HEADER is typed in mmCIF while its PDB line stays
+  verbatim.** Added in the backlog round (section 10.1). The reader decodes
+  whatever the line holds (classification, an id token, a `dd-MMM-yy` or
+  ISO date) into the typed fields, and the PDB writer emits the original
+  line instead of a regenerated one while those fields are unedited; an id
+  that is not a 4-character PDB id becomes `_entry.id` (section 10.1 gives
+  the rules). Rejected: classification only (other
+  mmCIF tools would still miss the id and date); leaving the header untyped
+  (PDB round trips were already lossless, but mmCIF readers saw nothing).
+- **A comma inside one mmCIF author name cannot reach PDB.** PDB AUTHOR uses
+  the comma as the separator between authors, so a name such as
+  `Smith, J., Jr.` read from mmCIF renders in one fixed form in the PDB view
+  (the text after the first comma, with commas and spaces removed, before
+  the upper-cased surname: `J.JR.SMITH`, which reads back as one author,
+  `SMITH, J.JR.`) and is listed as a known limit. Names read from PDB are unaffected.
+  Rejected: passing such names through (an mmCIF-origin name has no source
+  PDB line to pass through).
+- **Non-finite atom values are a write error.** The mmCIF writer raises
+  `FormatError` naming the atom when a coordinate, occupancy or B-factor is
+  NaN or infinite. Rejected: writing `nan`, which oeio's own reader rejects,
+  so a write that succeeded produced an unreadable file.
+
+## 1. Summary
+
+seqresolver cannot read a Schrodinger-written mmCIF: OEChem 2026.1 returns
+zero atoms because `_atom_site` lacks occupancy and B columns, and skips
+peptide bonds because `label_comp_id` holds Schrodinger variants such as
+`ALA1`. More generally, OEChem's mmCIF reader attaches no PDB data pairs, and
+its mmCIF writer drops much of the header, so PDB -> mmCIF -> PDB loses data.
+
+This design adds:
+
+1. `oeio::Structure`, a format-neutral macromolecular model (section 4).
+2. An mmCIF adapter: CIF document -> `Structure` and `Structure` -> mmCIF
+   text (sections 5 and 7).
+3. A PDB-record codec: `Structure` metadata <-> PDB header records
+   (section 6).
+4. An OEMol bridge: `Structure` <-> OEMol, including PDB data pairs and the
+   OEChem MMCIF block (sections 5 and 7).
+5. An `MmcifHandler` owning `.cif`/`.mmcif` (section 8).
+
+## 2. Background (verified with OEChem 2026.1)
+
+- OEChem's PDB reader attaches header records as ordered tag/value pairs
+  (`OEGetPDBDataPairs`; tag = 6-character record name, value = the rest of
+  the line). Per-atom data lives in `OEResidue`, which also has mmCIF-oriented
+  fields: `SubChainID`, `EntityID`, `SequenceID`, `ExtChainID`.
+- `OEResidue::FragmentNumber` from OEChem's PDB reader is the TER-separated
+  segment index (3HTB: protein = 1, all following HETATMs = 2). Writing 3HTB
+  to PDB from OEChem's mmCIF read (fragments per `label_asym_id`) produces
+  five TER records, more than OEChem's PDB -> PDB output. Assumption:
+  OEChem's PDB writer derives TER placement from fragment-number changes,
+  validate via the lossless round-trip test on 3HTB and 1L2Y.
+- OEChem's PDB reader topology, with the default PDB input flavor
+  (0x7f16, which does not read file charges), equals this sequence applied
+  to the bare atoms: `OEDetermineConnectivity`, `OEFindRingAtomsAndBonds`,
+  `OEPerceiveBondOrders`, `OEAssignImplicitHydrogens`,
+  `OEAssignFormalCharges`, `OEAssignAromaticFlags`,
+  `OEPerceiveSecondaryStructure`. Other orders differ. CONECT bonds do not
+  change the result for 1CRN or 3HTB.
+- OEChem's mmCIF reader attaches no PDB pairs. It stores non-coordinate
+  categories as one CIF block (`OESetMMCIFData`; `OECIFData`/`OECIFCategory`
+  in `oechem/cifdata.h`) and sets model number 1.
+- OEChem's PDB writer writes stored PDB pairs verbatim when present. With
+  only an MMCIF block it regenerates a partial header and loses COMPND,
+  SOURCE, AUTHOR, FORMUL, HETNAM, SITE, ORIGX/SCALE and most REMARKs. With
+  both present, the PDB writer uses the pairs and the mmCIF writer uses the
+  block.
+- OEChem's mmCIF writer, given a PDB-read molecule, emits only atom_site,
+  atom_type, cell, chem_comp(+atom/bond), entity, entity_poly(+seq), entry,
+  pdbx_entity_nonpoly, pdbx_struct_assembly(+gen, oper_list), struct_asym and
+  symmetry.
+- OEChem opens `.cif` as small-molecule CIF (`OEFormat::CIF` = 24), detects
+  mmCIF content on read, and writes `.cif` as small-molecule CIF.
+  `OEFormat::MMCIF` = 26. mmCIF read flavors: `OEIFlavor::MMCIF::{FormalCrg,
+  ImplicitH, BondOrder, Rings, Connect, SecStruct, ALTLOC}`, default all but
+  `ALTLOC`.
+- gemmi's `cif::read_memory(data, size, name, check_level)` throws
+  `pegtl::parse_error` for syntax errors, including a loop whose value count
+  is not a multiple of its tag count; `check_level` 1 adds document-wide
+  missing-value and duplicate checks.
+- The motivating Schrodinger file has no `group_PDB`, occupancy, B or model
+  columns; `auth_comp_id` holds standard names while `label_comp_id` holds
+  variants; six `label_asym_id` segments (entities 1-6) share
+  `auth_asym_id` R; it carries `_chem_comp_bond` with orders for every
+  component, `_entity_poly_seq`, and one `_struct_conn` disulfide.
+
+## 3. Record set
+
+Every PDB record falls in exactly one class:
+
+- **Mapped** (adapters translate these to and from `Structure`):
+  ATOM, HETATM, MODEL, ENDMDL, TER, CONECT (through bonds), HEADER, TITLE,
+  COMPND, SOURCE, KEYWDS, EXPDTA, AUTHOR, DBREF, DBREF1, DBREF2, SEQADV,
+  SEQRES, MODRES, HET, HETNAM, HETSYN, FORMUL, HELIX, SHEET, SSBOND, LINK,
+  CISPEP, SITE, CRYST1, ORIGX1-3, SCALE1-3, MTRIX1-3, REMARK 2, REMARK 350,
+  REMARK 465, REMARK 470.
+- **Regenerated by OEChem's PDB writer** (neither mapped nor passed through,
+  excluded from comparison): MASTER, END.
+- **Passthrough:** every other record, standard or not (other REMARKs, JRNL,
+  REVDAT, SPRSDE, OBSLTE, SPLIT, CAVEAT, NUMMDL, MDLTYP, non-standard tags),
+  via `Structure::extra_pdb_records` and `_oeio_pdb_record`. A mapped record
+  the codec cannot re-render exactly passes through the same way (section 6).
+- **Not kept:** ANISOU. OEChem's PDB reader drops it, so neither OEChem's
+  PDB -> PDB nor the oeio round trip has it (section 11).
+
+Every unmapped mmCIF category passes through via
+`Structure::extra_categories`.
+
+## 4. The `Structure` model
+
+Public C++ header `include/oeio/structure/structure.h`; plain structs with no
+OpenEye or gemmi types; not wrapped for Python in this change.
+
+- **Hierarchy:** `Structure -> Model -> Chain -> Residue -> Atom`. Atoms keep
+  file order within a model; that order becomes OEMol atom order.
+  - `Model`: model number (>= 1 as in mmCIF).
+  - `Residue`: auth chain id (multi-character), auth seq number, insertion
+    code, auth name; `label_asym_id`, `label_seq_id` (optional),
+    `label_comp_id`, entity id; HETATM flag; `segment` (1-based TER-segment
+    index, the counterpart of `OEResidue::FragmentNumber`).
+  - `Atom`: name, element, alt loc, xyz, occupancy, B, formal charge (optional,
+    "unknown" distinct from 0), serial.
+- **Bonds:** list of (atom ref, atom ref, order, aromatic, source) where source
+  is one of component template, `struct_conn`, CONECT, perceived.
+- **Components:** id, name, type, formula, synonyms; optional template
+  (atoms with element and charge, bonds with order and aromatic flag).
+- **Entities:** id, type, polymer type, description, full sequence (with
+  microheterogeneity), subchain ids, DBREF entries, SEQADV entries, molecule
+  descriptors (COMPND: name, fragment, synonym, EC, engineered, mutation,
+  other details) and source descriptors (SOURCE: organism, taxonomy id,
+  expression system and the other SOURCE tokens).
+- **Metadata:** id code, deposition date, classification, title, keywords,
+  experimental methods, authors, resolution; `model_numbers_explicit` flag
+  (section 7.1).
+- **Crystal:** unit cell, space group (H-M symbol), Z, ORIGX matrix and
+  vector, SCALE matrix and vector, NCS operators (MTRIX, with the
+  "given" flag).
+- **Annotations:** helices (class, length, comment), sheets and strands with
+  registration, connections (SSBOND/LINK: partner atoms, symmetry operators,
+  distance, type), CISPEP, MODRES, sites (with residues and description),
+  assemblies (REMARK 350: details, operators, chains), missing residues
+  (REMARK 465), missing atoms (REMARK 470).
+- **Passthrough:** `extra_categories` (ordered mmCIF categories: name,
+  attribute names, rows of raw values), `extra_items` (unmodelled items of
+  owned categories, keyed by category and row key; section 6.1),
+  `extra_rows` (owned-category rows the model cannot represent, kept whole),
+  and `extra_pdb_records` (tag/value pairs in source order) with
+  `extra_pdb_positions` (each record's place among the records of its rank).
+  Raw values keep a CIF null apart from every string: a null is a bare `?` or
+  `.`, and the literal strings "?" and "." are held quoted (the public "Raw
+  values" contract in `structure.h`).
+- **Provenance:** values the PDB records held that mmCIF items cannot show
+  (HET text and atom counts, FORMUL numbers, COMPND/SOURCE token lists),
+  and flags for what the reader would otherwise derive (`headerless`,
+  `molecule_title`, `labels_derived`, `pdb_text_upper` and the others of
+  section 7.3).
+- **Equality (tests):** `structures_equal(a, b)` compares every field, with
+  coordinates equal within 0.0005 A and occupancy/B within 0.005 (the
+  written precision), `extra_categories` by name, attribute order, row
+  order and raw values, and `extra_items` by key and raw value.
+
+Anisotropic displacement (ANISOU, `_atom_site_anisotrop`) is out of scope:
+OEChem's PDB reader does not keep it.
+
+## 5. Reading: mmCIF -> Structure -> OEMol
+
+### 5.1 Opening and classification
+
+- Read the file's bytes through `OEPlatform::oeifstream` into memory. Data
+  that starts with the gzip magic number is decompressed with zlib, which
+  checks every member's CRC-32 and length; a truncated or corrupt gzip file,
+  or a `.gz` name without the magic number, is a `FormatError` at open.
+  (OEPlatform's gzip stream reads a truncated file as a shorter, valid one.)
+  Parse with `gemmi::cif::read_memory(..., check_level = 0)`.
+- A syntax error (tokenizer error or loop value-count mismatch) makes the
+  document unparseable: `FormatError` at open, carrying gemmi's file name and
+  line number.
+- The document is mmCIF when **any** block contains `_atom_site.` items;
+  otherwise reopen the file with OEChem (`OEFormat::CIF`) and delegate every
+  call to it. In an mmCIF document, blocks without `_atom_site.` items yield
+  no records and produce one warning naming the skipped blocks.
+- Records: one molecule per coordinate-bearing block per model, in file
+  order.
+
+### 5.2 Per-block validation
+
+Before converting a block, check: no duplicate item names (compared ignoring
+case, as CIF names are); `_atom_site` has
+coordinates (`Cartn_x/y/z`) and an atom name (`auth_atom_id` or
+`label_atom_id`); every numeric field parses. A failure is a record error for
+that block (section 5.6).
+
+### 5.3 `mmcif_read` (CIF block -> `Structure`)
+
+- **Identity:** residue name, number, chain and atom name from `auth_*`,
+  falling back to `label_*` only when the author column is absent or null:
+  an empty author value (`''`, a blank PDB chain id) is a value of its own.
+  Label ids, `label_comp_id` and entity id kept; a null `label_seq_id` stays
+  unset. A non-numeric `_atom_site.id` gives the atom its row number as
+  serial.
+- **Defaults for missing columns:** occupancy 1.0, B 0.0, model 1; HETATM from
+  component/entity type when `group_PDB` is absent (water and non-polymer
+  entities, and non-standard polymer components, are HETATM; a repeated
+  entity or component id is judged by its first row, the one the model
+  keeps); element from the atom name when `type_symbol` is absent (a leading
+  digit is a hydrogen numbering prefix, and a two-letter element is taken
+  only for HETATM names); charge unknown for `?` or `.` or a missing column.
+  A null coordinate is a block error.
+- **Segments:** walking residues in file order, `segment` starts at 1 and
+  increments after the last residue of each polymer `label_asym_id` (that
+  is, where wwPDB writes TER), so hetero groups after the last polymer chain
+  share one segment, as in OEChem's PDB reader. Which subchains are polymer:
+  - When some entity of the block has a type, a residue of a typed entity is
+    polymer when that type is `polymer` (a branched entity is not); a
+    residue whose entity is missing or untyped takes its `label_asym_id`'s,
+    polymer when another residue of that subchain has a polymer entity.
+    Being ATOM does not make such a residue polymer.
+  - When no entity has a type (no `_entity`; user decision F1), a
+    `label_asym_id` is one polymer segment if any of its residues is ATOM, so
+    a trailing HETATM cap stays in its chain.
+
+  `_oeio_segment` (section 7.3) then overrides the derived segments of the
+  models it lists, for TER layouts the rule cannot give (a Phenix TER after a
+  chain's trailing HETATM residues).
+- **Alt locs:** every alternate is read into the `Structure`; `to_oemol`
+  filters them (section 5.5).
+- **Metadata:** each mapped family read from its carrier in section 6.1;
+  unmodelled items of owned categories go to `extra_items`, and owned rows
+  the model cannot represent (a repeated key, a second source row of an
+  entity) go whole to `extra_rows`. Every `_oeio_pdb_record` row fills
+  `extra_pdb_records` (the writer emits only records no adapter decoded, so
+  none repeats what the categories give). The other private categories and
+  `_oeio_structure` flags of section 7.3 set the values they carry; without
+  them the reader derives those values the wwPDB way. `_oeio_bond` fills
+  `Model::bonds`, skipping rows that name a model or atom the block lacks or
+  an `_atom_site.id` repeated within the model. Every other category no
+  adapter consumed goes to `extra_categories`.
+
+### 5.4 `to_oemol` (`Structure` -> OEMol): topology
+
+Steps run in this order; a step marked with a flag runs only when that
+`OEIFlavor::MMCIF` flag is set (default: all but ALTLOC).
+
+1. Create atoms (element, coordinates, residue data, section 5.5) in
+   `Structure` atom order.
+2. Add explicit bonds: `_struct_conn` disulf and covale connections, and,
+   for each residue whose component has a charged file template (every
+   template atom has a charge), the template's bonds between that residue's
+   atoms (matched by atom name), with the template's orders. metalc links
+   and hydrogen bonds are not bonds: OEChem's PDB reader leaves metals
+   unbonded despite LINK records, and bonding the nine Ca links of 2BUK
+   neutralized the metal and the coordinating carboxylates. Metal links stay
+   in `Structure::connections` and are written as LINK and `_struct_conn`.
+3. **Connect:** `OEDetermineConnectivity` (adds distance-based bonds; keeps
+   existing ones).
+4. **Rings:** `OEFindRingAtomsAndBonds`.
+5. **BondOrder:** `OEPerceiveBondOrders`.
+6. **ImplicitH:** `OEAssignImplicitHydrogens`.
+7. **FormalCrg:** `OEAssignFormalCharges`.
+8. **Template overlay** (always, when any residue has a charged file
+   template): for each such residue, delete bonds between its atoms that the
+   template lacks, set every intra-residue bond's order to the template's,
+   and set each atom's formal charge from `pdbx_formal_charge` when the atom
+   has one (else from `_chem_comp_atom.charge`). Then re-run
+   `OEFindRingAtomsAndBonds` (if Rings) and `OEAssignImplicitHydrogens` (if
+   ImplicitH) on the whole molecule.
+9. **BondOrder:** `OEAssignAromaticFlags`.
+10. **SecStruct:** `OEPerceiveSecondaryStructure`.
+
+Without charged file templates, steps 1-7 and 9-10 are exactly the verified
+OEChem PDB-reader sequence (section 2). File charges are applied only to
+residues with a charged template, matching OEChem's PDB reader, which
+ignores file charges by default. wwPDB entries copy their templates from the
+chemical component dictionary without charges, in one fixed protonation
+state; such templates are data only, so wwPDB reads match OEChem's PDB
+reader (section 9.4). The synthetic Schrodinger fixture confirms that steps
+3-7 leave nothing step 8 cannot repair: every template bond order and charge
+is present after reading.
+
+**Exact chemistry.** A model with non-empty `Model::bonds` (read from
+`_oeio_bond`, or made by `from_oemol`) records its chemistry exactly, so
+those bonds are its complete bond list, with their orders and aromatic
+flags, and each atom's formal charge is `Atom::charge` (unset means 0).
+Connect, BondOrder perception, FormalCrg, the `_struct_conn` bonds and file
+templates are all skipped. Rings, ImplicitH, `OEAssignAromaticFlags` (when
+BondOrder is set) and SecStruct still run as flagged; without BondOrder, an
+atom of an aromatic bond is marked aromatic. Files without `_oeio_bond`
+(wwPDB, Schrodinger and other writers) take the pipeline above.
+
+### 5.5 `to_oemol`: residue data, title, metadata
+
+- **Residue fields:** name (names shorter than 3 characters right-justified
+  to 3, as OEChem's PDB reader pads `" CA"`), ExtChainID, residue number,
+  insertion code, serial, occupancy, B, HETATM flag, alt loc, SubChainID
+  (`label_asym_id`), EntityID, SequenceID (`label_seq_id`, or 0 when unset),
+  FragmentNumber (`segment`). Atom names padded the PDB way (`' N  '`).
+  `OEResidue::SetChainID` is not called: it would truncate a multi-character
+  `auth_asym_id` held in ExtChainID. SequenceID, SubChainID and EntityID
+  follow the model and so differ from OEChem's PDB reader, which lacks them.
+- **Derived label ids (controller decision C1):** when the label ids of the
+  model were derived by `from_oemol` from a molecule that had none (a PDB
+  read) and still equal that derivation (`Metadata::labels_derived`, a
+  fingerprint of the residues and the label ids derived for them, section
+  7.1), SubChainID, EntityID and SequenceID are left as OEChem's PDB reader
+  leaves them. OEChem's PDB writer orders a chain's residues by fragment,
+  EntityID and residue number, so PDB -> mmCIF -> PDB keeps OEChem's residue
+  order. `to_oemol` confirms on the finished molecule that `from_oemol` would
+  derive the same ids again; any label or residue edit sets them on the
+  residues.
+- **Alt locs:** without `OEIFlavor::MMCIF::ALTLOC`, only atoms whose
+  alternate location is blank, `A` or `1` are kept, as OEChem's PDB reader
+  does (observed with a synthetic test; file order and occupancy play no
+  part, and an atom present only as `B` or `C` is dropped). With ALTLOC,
+  every alternate is kept in file order. A model left with no atoms is
+  skipped by the reader and counted in its skipped-block warning.
+- **Model number:** when `model_numbers_explicit` is set, the file's
+  numbers; otherwise 0 for a block with one model and the file's numbers for
+  a block with several.
+- **Title:** `Metadata::molecule_title` when set (from
+  `_oeio_structure.molecule_title`). Otherwise OEChem's PDB-reader rule
+  applied to the generated header: the first COMPND MOLECULE value as
+  `to_pdb_records` writes it, else the title (none for a PDB TITLE without
+  COMPND MOLECULE), else `_entry.id`. Past those, a record with PDB pairs
+  gets no title, as OEChem's PDB reader titles such a record from COMPND
+  alone, and any other record gets the block name.
+- **Metadata:** PDB pairs from `to_pdb_records(Structure)` (section 6),
+  computed without the alternates the flavor drops so HET atom counts agree
+  with the molecule. When several `label_asym` segments share an author
+  chain, SEQRES for that chain joins their entity sequences in order of first
+  appearance. The OEChem MMCIF block is set from all non-coordinate
+  categories (mapped and passthrough) via `OESetMMCIFData`. Title, pairs and
+  block go to model index 0 only: OEChem's PDB and mmCIF readers give the
+  header to the first record of a multi-model entry. A headerless model
+  (`Metadata::headerless`) gets no title, pairs or block, so records 2..N of
+  a multi-model PDB stay without a header through mmCIF; the flag outranks
+  later edits of the `Structure`'s header fields.
+
+### 5.6 Errors
+
+- Syntax error: `FormatError` at open (section 5.1); no records.
+- A block failing section 5.2 or conversion: `try_next` returns a record
+  error naming the block and resynchronizes at the next block;
+  `can_resynchronize()` returns true. `next()` returns false at that block,
+  as other oeio readers do on failure.
+
+## 6. PDB-record codec (`pdb_records`)
+
+- `std::vector<std::pair<std::string, std::string>> to_pdb_records(const
+  Structure&)`: header records in canonical order (below), tag =
+  6-character record name, value = columns 7-80 with the spacing OEChem's PDB
+  reader produces for that record.
+- `void from_pdb_records(const std::vector<...>&, Structure&)`: parse mapped
+  families into `Structure` metadata; append every other record (section 3)
+  to `extra_pdb_records` in source order.
+- **Canonical order** (wwPDB format guide v3.3): HEADER, OBSLTE, TITLE,
+  SPLIT, CAVEAT, COMPND, SOURCE, KEYWDS, EXPDTA, NUMMDL, MDLTYP, AUTHOR,
+  REVDAT, SPRSDE, JRNL, REMARK (ascending remark number), DBREF, DBREF1,
+  DBREF2, SEQADV, SEQRES, MODRES, HET, HETNAM, HETSYN, FORMUL, HELIX, SHEET,
+  SSBOND, LINK, CISPEP, SITE, CRYST1, ORIGX1-3, SCALE1-3, MTRIX1-3, then
+  non-standard tags. Records of one rank (one REMARK number, one tag) keep
+  their relative order. MTRIX1-3 share one rank, so a multi-operator file
+  keeps wwPDB's per-serial interleaving, and DBREF, DBREF1 and DBREF2 share
+  one, so DBREF1/DBREF2 pairs stay adjacent. `to_pdb_records` merges mapped
+  and passthrough records into this order; a passthrough record goes back to
+  its source position among the records of its rank
+  (`Structure::extra_pdb_positions`), else after them.
+- Formatting follows the wwPDB format guide v3.3: fixed columns,
+  continuation numbering, free-text wrapping at wwPDB widths.
+- **Re-render rule:** a mapped record is decoded only when the writer
+  reproduces its source line; otherwise its group (the record family, or one
+  REMARK number) passes through verbatim and no decoded twin is written. Files
+  from non-wwPDB writers (Maestro, MOE, Phenix, docking output) that wrap,
+  pad or date their records differently therefore pass those families
+  through whole: lossless, but untyped in mmCIF.
+- **HET family:** HET, HETNAM, HETSYN and FORMUL are partly derived from the
+  atoms of models[0] (which residues get a HET line, atom counts, FORMUL
+  counts), and atom-derived values win; a record the writer would not
+  regenerate passes through. HET groups are listed in order of first
+  appearance; FORMUL numbers follow wwPDB (each polymer chain one component,
+  then HETATM residues in first-appearance order, water last), and a number a
+  file gave otherwise is kept (`_oeio_formul`).
+- **REMARK 350 (user decision F2):** the `APPLY THE FOLLOWING TO CHAINS:` /
+  `AND CHAINS:` list wraps at fixed 29-character steps of the comma-joined
+  list, which reproduces the real wwPDB entries 1AON, 1PMA and 1JJ2 (lines of
+  10, 9, 10, ... single-letter chains); a list wrapped otherwise passes
+  through under the re-render rule. Assemblies whose BIOMT serials restart
+  per biomolecule keep the file's serial (`_oeio_oper_serial`).
+- For any record list `r` in canonical order, `to_pdb_records` after
+  `from_pdb_records(r)` equals `r` under the section 9.2 rule.
+
+### 6.1 Family-to-category mapping
+
+Each mapped family has one mmCIF carrier, read by `mmcif_read` and written by
+`mmcif_write`. "Owned" categories are consumed by an adapter and therefore
+never appear in `extra_categories`; "patched" categories stay in
+`extra_categories` and the writer sets only the listed items.
+
+| PDB family | mmCIF carrier (row key) | Class |
+|------------|-------------------------|-------|
+| HEADER classification | `_struct_keywords.pdbx_keywords` (entry_id) | owned |
+| HEADER deposition date | `_pdbx_database_status.recvd_initial_deposition_date` (entry_id) | patched |
+| HEADER id code | `_entry.id`, used only when it is a 4-character PDB id; a non-wwPDB HEADER's id token is `Metadata::entry_id` (section 10.1) | owned |
+| TITLE | `_struct.title` (entry_id) | owned |
+| KEYWDS | `_struct_keywords.text` (entry_id) | owned |
+| EXPDTA | `_exptl.method` (entry_id, method) | owned |
+| AUTHOR | `_audit_author.name` (pdbx_ordinal) | owned |
+| COMPND | `_entity` (id), `_entity_name_com` (entity_id), `_entity_poly.pdbx_strand_id` (entity_id) | owned |
+| SOURCE | `_entity_src_gen`, `_entity_src_nat`, `_pdbx_entity_src_syn` (entity_id, pdbx_src_id) | owned |
+| DBREF, DBREF1/2 | `_struct_ref` (id), `_struct_ref_seq` (align_id) | owned |
+| SEQADV | `_struct_ref_seq_dif` (pdbx_ordinal) | owned |
+| SEQRES | `_entity_poly_seq` (entity_id, num, mon_id), `_pdbx_poly_seq_scheme` (asym_id, seq_id, mon_id) | owned |
+| MODRES | `_pdbx_struct_mod_residue` (id) | owned |
+| HET, HETNAM, HETSYN, FORMUL | atoms plus `_chem_comp` (id: name, pdbx_synonyms, formula) | owned |
+| HELIX | `_struct_conf` (id), `_struct_conf_type` (id) | owned |
+| SHEET | `_struct_sheet` (id), `_struct_sheet_order`, `_struct_sheet_range`, `_pdbx_struct_sheet_hbond` (sheet_id, range ids) | owned |
+| SSBOND, LINK | `_struct_conn` (id), `_struct_conn_type` (id) | owned |
+| CISPEP | `_struct_mon_prot_cis` (pdbx_id) | owned |
+| SITE | `_struct_site` (id), `_struct_site_gen` (id) | owned |
+| CRYST1 | `_cell` (entry_id), `_symmetry.space_group_name_H-M` (entry_id) | owned |
+| ORIGX1-3 | `_database_PDB_matrix` (entry_id) | owned |
+| SCALE1-3 | `_atom_sites.fract_transf_*` (entry_id) | owned |
+| MTRIX1-3 | `_struct_ncs_oper` (id) | owned |
+| REMARK 2 | `_refine.ls_d_res_high` (first row), else `_reflns.d_resolution_high`, else `_em_3d_reconstruction.resolution` | patched |
+| REMARK 350 | `_pdbx_struct_assembly` (id), `_pdbx_struct_assembly_gen`, `_pdbx_struct_assembly_prop`, `_pdbx_struct_oper_list` (id) | owned |
+| REMARK 465 | `_pdbx_unobs_or_zero_occ_residues` (id) with `polymer_flag` Y | owned |
+| REMARK 470 | `_pdbx_unobs_or_zero_occ_atoms` (id) | owned |
+
+Rules:
+
+- **Unmodelled items of owned categories survive.** For each owned category
+  `Structure::extra_items[category][row key][item]` keeps every item the
+  adapter does not model (for example `_entity.formula_weight`); the writer
+  emits them for rows whose key still exists and drops them for deleted
+  rows. A row key is `compose_key` of the row's key literals: the values
+  joined with `|`, each `\`, `|` and `#` escaped with `\`. Categories whose
+  ids are positional (`_struct_conn`, `_struct_conf`, `_audit_author`,
+  `_struct_ref_seq`, `_struct_ref_seq_dif`, `_pdbx_struct_mod_residue`,
+  `_pdbx_unobs_or_zero_occ_*`, `_struct_site_gen`, `_struct_mon_prot_cis`)
+  are keyed by the element's content identity instead, with `#n` appended to
+  the n-th repeat; the writer regenerates their ids by position and files a
+  differing source id as an extra item. An extra item wins over the value
+  the writer derives from the model, except a filed null over a non-empty
+  derived value.
+- **Owned rows the model cannot represent** (a repeated key, a second source
+  row of an entity, colliding regenerated keys) are kept whole in
+  `Structure::extra_rows` and appended to their category on write.
+  An entity's `_entity_name_com` rows past the first stay there too, but
+  the PDB view's COMPND SYNONYM lists them after the modelled first name,
+  joined with ", " as wwPDB does; decoding a SYNONYM that ends with them
+  keeps them as rows (taking the view's letter case), and one that does not
+  replaces them.
+- **Known limits (user decision):** editing an identity field of an
+  owned-category row drops that row's extra items, and deleting the first of
+  two identical elements hands its extra items to the second. Both need
+  per-row provenance in the model and neither affects PDB -> mmCIF -> PDB.
+  Ids that matched their position are renumbered after a deletion.
+  Also known (deferred): regenerated keys that collide are not handled for
+  `_struct_conn_type` ids that differ only in case, operator ids such as `1`
+  and `01` (`_pdbx_struct_oper_list`, `_struct_ncs_oper`), and sheet range
+  ids: the writer emits both rows under one key, so one row's extra items
+  can overwrite the other's.
+- **Patched categories:** the writer sets the listed item in the first row of
+  the passthrough category, creating a minimal category (key items plus the
+  mapped item) when none exists. For REMARK 2 the writer patches `_refine`
+  when present, else `_reflns`, else creates `_refine`. When the model has
+  no value for a patched family (for example, HEADER or REMARK 2 was deleted
+  from the PDB pairs), the writer sets the mapped item to `?` in every
+  carrier that holds it (all three REMARK 2 carriers), keeping the other
+  items and rows, and creates nothing; `?` reads back as absent.
+- **Coordinate and template categories are regenerated, not preserved.**
+  `_atom_site`, `_atom_type`, `_chem_comp_atom`, `_chem_comp_bond`,
+  `_struct_asym` and `_pdbx_nonpoly_scheme` are rebuilt from the molecule on every write; their
+  items outside section 7.2's column set (for example `_atom_site.U_iso_or_equiv`
+  or `_chem_comp_bond.pdbx_ordinal`) are not kept.
+- **Dates:** PDB `DD-MON-YY` <-> mmCIF `YYYY-MM-DD`; two-digit years 70-99
+  map to 19YY and 00-69 to 20YY, the wwPDB convention.
+- **Author names:** mmCIF `Last, I.N.` <-> PDB `I.N.LAST` (upper case), the
+  wwPDB conversion; a PDB name without initials maps to `LAST` both ways.
+
+## 7. Writing: OEMol -> Structure -> mmCIF
+
+### 7.1 `from_oemol` (OEMol -> `Structure`)
+
+- Atoms, residues and bonds always come from the molecule, in atom order.
+  `segment` = `OEResidue::FragmentNumber`. Every bond goes into
+  `Model::bonds` and every atom's formal charge into `Atom::charge`, so the
+  molecule's exact chemistry survives mmCIF (`_oeio_bond`, section 5.4).
+  Residues are keyed by fragment as well, so same-key residues in separate
+  TER segments stay separate.
+- Label ids come from `OEResidue` when EntityID and SubChainID are both
+  non-blank (OEChem's PDB reader sets SubChainID to the chain and leaves
+  EntityID blank; user decision F3 keeps trusting both when set). Otherwise
+  derived: a new `label_asym_id` starts at each change of author chain, of
+  segment, of polymer/non-polymer status, and, among non-polymer residues,
+  at each residue (one subchain per ligand) except that waters of one author
+  chain share a subchain; polymer entities from the header's chain lists,
+  else by sequence identity, non-polymers by component name, waters
+  together; `label_seq_id` aligned to SEQRES when present, else sequential
+  within the subchain. When the molecule alone (its residues, bonds and PDB
+  pairs, without its MMCIF block's entities) gives the derived ids, their
+  fingerprint is kept in `Metadata::labels_derived` (section 5.5). A
+  molecule whose block carries a `labels_derived` that the molecule still
+  derives gets those label ids back, and the block is read again against
+  them, so pass 2 below decides as it would on the molecule `to_oemol` was
+  given; one it no longer derives (residues edited after `to_oemol`) gets a
+  fresh derivation.
+- **Branched entities (user decision F4):** a residue of an entity of type
+  `branched` (a glycan in a wwPDB block) is modelled as a unit with its own
+  label asym and entity ids, and keeps its auth name as `label_comp_id`.
+  Branched entities get no `strand_ids`, because a chain listed by two
+  entities makes SEQRES decoding fail. The writer regenerates
+  `_pdbx_branch_scheme` and the branched `_struct_asym` rows from the atoms
+  (section 7.2); `_pdbx_entity_branch*` (entity level) pass through. Glycans
+  read from PDB have no entity type and stay non-polymer.
+- Metadata, in two passes:
+  1. If the molecule has an MMCIF block, read it with the section 5.3
+     metadata rules: modelled fields, `extra_items`, and every unmapped or
+     patched category into `extra_categories`.
+  2. If the molecule has PDB pairs that differ from `to_pdb_records` of the
+     pass-1 `Structure` under section 9.2 (always, when there is no block),
+     `from_pdb_records` replaces the modelled fields of every mapped family:
+     a family's rows from pass 1 are discarded and rebuilt from the pairs, so
+     a family without pairs ends up empty. `extra_items` stay attached to
+     rows whose key survives and are dropped for the rest;
+     `extra_categories` are untouched. Unmapped pairs go to
+     `extra_pdb_records`. OEChem's PDB reader drops the `;` after the first
+     COMPND MOLECULE line; `from_oemol` restores it first
+     (`repair_oechem_compnd`).
+  So pairs win for everything the model represents, and the block still
+  supplies what only mmCIF can hold. An unedited mmCIF -> OEMol -> mmCIF
+  skips pass 2 and keeps the block's letter case, row ids and extra items.
+- **Connections ("pairs win", user decision):** when the molecule carries PDB
+  pairs or an MMCIF block, its connections are exactly the header's;
+  bond-derived connections are not added to SSBOND/LINK, so a bond the file
+  did not list (a disulfide without SSBOND, a cap bonded through CONECT)
+  stays a bond of the model, which `_oeio_bond` carries, and the file gains
+  no record for it. A molecule with neither gets one connection per
+  inter-residue bond that is not a polymer link (`_struct_conn`: disulf
+  between two SG atoms, metalc when one partner is a metal, covale
+  otherwise).
+- **Model numbers:** a residue model number `m` is written as
+  `max(m, 1)`. A multi-conformer OEMol with two or more conformers becomes
+  one data block with one model per conformer, numbered 1..n; a
+  single-conformer one keeps the residue model number. `model_numbers_explicit`
+  is set when any residue model number is non-zero and is written as
+  `_oeio_structure.model_numbers_explicit yes`, so a molecule read from a
+  PDB file with `MODEL 1` keeps its MODEL records after the round trip.
+- **Headerless records and titles:** a molecule with no title, no PDB pairs
+  and no MMCIF block is headerless (`Metadata::headerless`, section 5.5).
+  Any other molecule's title goes into `Metadata::molecule_title`; the
+  writer records it only when the reader would not derive it.
+- **Data blocks:** one per molecule, named from the title with characters
+  outside `[A-Za-z0-9_-]` replaced by `_`; an empty result becomes
+  `molecule`; a name already used in the file, compared ignoring case as CIF
+  block codes are, gets `_2`, `_3`, ... until unique (a counter per base
+  name keeps repeated titles linear). The base is shortened so the name fits
+  CIF 1.1's 75 characters. A record that is not written frees its name.
+- **Component variants (only non-polymer residues):** residues of polymer
+  and branched entities keep their auth name as `label_comp_id`, so termini
+  and edited residues are not renamed, and keep whatever template the header
+  supplied; so does a non-polymer residue whose name such a residue also
+  uses (a free GLU next to protein GLU). Other non-polymer residue instances
+  are grouped by auth name and template signature (atom names with elements
+  and charges, bonds with orders), in order of first appearance. The first
+  signature of a name keeps the name as `label_comp_id`. Each later
+  signature gets the name plus the smallest integer `k >= 1` such that the
+  result is neither the auth name of any residue in the structure, nor
+  already allocated, nor the id of a header component holding another
+  template. Their charged templates replace the header's, since the
+  molecule is their authority. `auth_comp_id` always keeps the name.
+
+### 7.2 `mmcif_write` (`Structure` -> text)
+
+- Category order: entry, audit_conform, then the owned categories of
+  section 6.1 in table order (with `_entity_poly`, `_struct_asym`,
+  `_chem_comp_atom`, `_chem_comp_bond` and `_pdbx_nonpoly_scheme` beside
+  their related owned categories), then `_atom_type`, `_atom_site`, then
+  `extra_categories` in original order (including patched categories, created
+  ones last), then the private categories of section 7.3 in its order.
+  `extra_rows` are appended to their categories, with the union of the
+  columns.
+- **Block name:** the name printed after `data_` is a valid CIF 1.1 block
+  code: a byte that is not printable ASCII becomes `_`, the name is cut at
+  75 characters, and an empty name is `molecule`. It is also the block name
+  the reader sees, so the title check of section 7.3 uses it.
+- **Regenerated branch scheme:** `_pdbx_branch_scheme` has one row per
+  residue of a branched entity in models[0], in atom order. wwPDB puts a
+  residue's `_atom_site` author chain, component and number in
+  `pdb_asym_id`/`pdb_mon_id`/`pdb_seq_num`; `auth_*` hold the depositor's
+  own numbering, which a remediated entry keeps apart (1A14: pdb A MAN 4,
+  auth N MAN 200). Each residue looks for an unused source row in three
+  passes: one whose `pdb_*` name its author chain, component and number;
+  else one whose `auth_*` do; else, only for a subchain renumbered as a
+  whole, a row of its subchain and component. That last pass applies when
+  none of the subchain's residues or source rows matched by name and its
+  residues in atom order have its rows' components in source order; the
+  residues and rows then pair in order. Subchain and component alone cannot
+  tell a renumbered residue from a deleted residue replaced by another of
+  the same component, so in any other case a residue found by neither name
+  gets a new row, and a residue never takes another residue's `auth_*`. A
+  matched row keeps every value the model does not hold, and the residue
+  sets its subchain, entity and component.
+  - A row matched by `pdb_*` keeps its `auth_*`, the depositor's.
+  - A row matched by `auth_*` takes the residue's author values in
+    `auth_*` (the values it matched on) and keeps its `pdb_*`.
+  - A row matched by subchain and component takes the residue's author
+    chain, component and number in `pdb_*`. It keeps its source `auth_*`
+    when they differed from its source `pdb_*` (a remediated row, as in
+    1A14); otherwise the residue sets `auth_*` too, so a row whose `auth_*`
+    equalled its `pdb_*` keeps them equal.
+  - A residue without a row gets wwPDB's values: its author chain,
+    component and number in both `pdb_*` and `auth_*`, hetero `n`.
+  - An unedited subchain (section 10.1) keeps its source rows exactly,
+    `num` included; an edited one numbers its rows' `num` 1..n in atom
+    order.
+  - Rows of deleted residues go, and so does a category left without rows.
+- **Value quoting (CIF 1.1):**
+  - empty string -> `''`; the unknown and inapplicable markers are written
+    as bare `?` and `.` only when the model value is unset (a raw value
+    that is a null marker); the literal strings "?" and "." are quoted;
+  - a value in which any line after the first begins with `;` (where `\n`,
+    `\r\n` and a lone `\r` all end a line), or that ends with `\r`, cannot
+    be represented in CIF 1.1: `FormatError` naming the item;
+  - otherwise a value containing a newline, or containing both `'` and `"`
+    -> semicolon text field (its first line follows the opening `;`
+    directly, so a first line beginning with `;` is safe);
+  - otherwise bare when every byte is printable ASCII (`!`..`~`, so no
+    whitespace, control or non-ASCII byte), it does not start with `_`, `#`,
+    `$`, `'`, `"`, `[`, `]` or `;`, and is not (case-insensitively)
+    `data_*`, `save_*`, `loop_`, `global_`, `stop_`, `?` or `.`;
+  - a token longer than CIF 1.1's 2048-character line (quotes included) ->
+    text field; a single value line longer than 2048 characters stays on one
+    text-field line, so such a file exceeds CIF 1.1's line limit (known
+    limit: a text field cannot be folded without changing the value);
+  - otherwise single-quoted, or double-quoted when it contains `'`.
+- `_atom_site` columns: group_PDB, id, type_symbol, label_atom_id,
+  label_alt_id, label_comp_id, label_asym_id, label_entity_id, label_seq_id,
+  pdbx_PDB_ins_code, Cartn_x, Cartn_y, Cartn_z, occupancy, B_iso_or_equiv,
+  pdbx_formal_charge, auth_seq_id, auth_comp_id, auth_asym_id, auth_atom_id,
+  pdbx_PDB_model_num. Coordinates `%.3f`, occupancy and B `%.2f`.
+- `_oeio_pdb_record` columns: ordinal, tag, value (value always quoted or a
+  text field so trailing spaces survive), and `rank_position` when any
+  record has a source position among the records of its rank.
+
+### 7.3 Private `_oeio_` categories
+
+Each private item is written only when the model differs from what the
+reader derives from the standard categories, so a `Structure` read from a
+wwPDB block writes none (the six fixtures are checked); the reader sets the
+value each one carries and otherwise derives it. `_oeio_bond` and
+`_oeio_segment` need `_atom_site` and are written only with the atoms (not
+into the OEChem MMCIF block). A `Structure` made by `from_oemol` carries
+`_oeio_bond` whenever the molecule has bonds. Written in this order:
+
+`_oeio_structure` (one row; each item present only when written):
+
+| Item | Written when |
+|------|--------------|
+| `model_numbers_explicit yes` | any residue model number is non-zero (section 7.1) |
+| `pdb_text_verbatim yes` | free text came verbatim from PDB records (`Metadata::pdb_text_upper` false); without it the reader upper-cases free text for the PDB view |
+| `compnd_absent yes` | some entity is a polymer but no entity has COMPND tokens; the reader would derive a CHAIN token from `pdbx_strand_id` |
+| `headerless yes` | the record is headerless (section 7.1) |
+| `pdb_title_without_molecule yes` | the title came from a PDB TITLE without COMPND MOLECULE, so the molecule gets no title |
+| `het_absent <fingerprint>` | the PDB records decoded no HET record although models[0] has non-water HETATM residues (docking output); the writer derives no HET record while those residues give the same fingerprint and no HET text is set |
+| `water_formul_absent <fingerprint>` | the PDB records had no water FORMUL record; no water FORMUL is derived while the water residues give the same fingerprint |
+| `labels_derived <fingerprint>` | the label ids were derived by `from_oemol` and still match (section 5.5) |
+| `molecule_title <text>` | the record is not headerless and its molecule title is not the one the reader derives (section 5.5) from the written `_struct.title`, `_entry.id` and block name |
+| `resolution_not_applicable yes/no` | REMARK 2 NOT APPLICABLE disagrees with what `_exptl.method` implies |
+| `cell_absent yes` | SCALE is present without CRYST1; the reader would derive a unit cell from `_atom_sites` |
+| `origx_absent yes` | SCALE is present without ORIGX; the reader would derive identity ORIGX |
+| `cell_z_absent yes` | CRYST1 has no Z; a null `Z_PDB` reads as 1 |
+| `header_verbatim <fingerprint>` | the HEADER passed through (its re-render differed) and the typed classification, deposition date and effective id still give this fingerprint (section 10.1) |
+
+Other private categories:
+
+| Category (columns) | Written when |
+|--------------------|--------------|
+| `_oeio_formul` (comp_id, number) | a component's FORMUL number is set and differs from the wwPDB numbering the reader derives (section 6) |
+| `_oeio_entity_token` (entity_id, record, ordinal, token, value) | an entity's COMPND or SOURCE token list differs from the one the reader derives from the carriers: a token order or token wwPDB does not use, a missing CHAIN. One row per token, in order; a single row with null token and value says the entity has none; a null value stands for the carrier item's value, so an edit of the item reaches the token |
+| `_oeio_het_text` (auth_asym_id, auth_seq_id, pdbx_PDB_ins_code, auth_comp_id, text) | a HETATM residue of models[0] has non-empty HET text (columns 31-70), which no mmCIF item holds |
+| `_oeio_het_count` (auth_asym_id, auth_seq_id, pdbx_PDB_ins_code, auth_comp_id, count, atoms) | a HET record gave another atom count than the residue's atoms (alternate conformers counted), while the residue still has the atoms it had when read |
+| `_oeio_oper_serial` (oper_id, serial) | an operator's BIOMT serial differs from its id (serials restarting per biomolecule) |
+| `_oeio_assembly_chains` (assembly_id, oper_expression, asym_id_list, auth_asym_id_list) | a generator's REMARK 350 author chains differ from the ones the reader derives from its written `asym_id_list`, which names label subchains only and leaves out chains without atoms (1AON); the first three columns are the generator row's key items as written, so an edited or removed row takes no carrier |
+| `_oeio_conn_element` (conn_id, partner, element) | a LINK partner's element differs from the one the reader derives for it (section 10.1); `conn_id` is the written `_struct_conn.id`, `partner` is `1` or `2`, one row per such partner, in connection order |
+| `_oeio_pdb_record` (ordinal, tag, value, rank_position) | `extra_pdb_records` is not empty: one row per record no adapter decoded (section 7.2) |
+| `_oeio_segment` (model_num, residue_ordinal, segment) | with atoms only: a model's segments differ from the ones the reader derives (section 5.3); one row per written residue that starts a segment |
+| `_oeio_bond` (model_num, atom_id_1, atom_id_2, value_order, pdbx_aromatic_flag) | with atoms only: a model has `Model::bonds`; one row per bond, atoms named by their written `_atom_site.id`, order `sing`/`doub`/`trip`/`quad`, aromatic flag `Y`/`N` |
+
+## 8. Integration
+
+### 8.1 Handler
+
+`MmcifHandler` (`src/mmcif_handler.cpp`, `include/oeio/mmcif_handler.h`)
+registers `.cif`, `.mmcif`, `.cif.gz`, `.mmcif.gz`, read and write, not
+threaded, with a force-link function referenced from the SWIG module and
+tests. `oechem_extensions()` no longer emits these four (so registration
+order cannot decide the owner), and the `.mmcif` alias code in
+`oechem_handler.cpp` moves to the new handler's OEChem delegation path.
+
+### 8.2 Configuration
+
+The handler accepts `oechem::ReaderConfig`/`WriterConfig`; unknown config
+types warn and use defaults, as `OEChemHandler` does.
+
+| Field | oeio mmCIF path |
+|-------|-----------------|
+| `format != 0` | Delegate to OEChem's reader/writer for that format (escape hatch); a `.gz` file is first checked with the zlib decoder of section 5.1, since OEPlatform's gzip stream does not detect truncation |
+| `iflavor` | `OEIFlavor::MMCIF` flags (section 5.4); 0 = OEChem's default |
+| `iflavor_format` | Must be 0 or `OEFormat::MMCIF`; any other value warns and is ignored |
+| `conf_test` | Non-default warns once and is ignored |
+| `num_threads` (read/write) | Ignored, as `OEChemHandler` ignores it |
+| `oflavor`, `oflavor_format` | Non-zero warns once and is ignored |
+
+### 8.3 Serialization
+
+`mol_to_string`/`mol_from_string`/`mol_to_bytes`/`mol_from_bytes` with
+string tokens `cif`/`mmcif` (with or without a dot, any case) use the oeio
+adapter; numeric OEFormat codes stay with OEChem. gzip bytes are written
+through OpenEye's gzip stream and read with the zlib decoder of section 5.1,
+because OEPlatform's gzip input stream reads truncated data as a shorter,
+valid text. A failed read returns false with a warning and clears the
+molecule; a write of a value CIF cannot hold raises `FormatError`.
+
+### 8.4 Build
+
+`FetchContent_Declare(gemmi GIT_TAG v0.7.5)` populated without
+`add_subdirectory`; its `include/` added as a PRIVATE include directory of
+`oeio`. Assumption: `gemmi/cif.hpp` compiles without gemmi's compiled
+library on every wheel platform (Linux x86_64/aarch64, macOS universal2,
+Windows x64), validate via the first build task locally and the existing
+wheel CI. Sandbox builds pass `FETCHCONTENT_SOURCE_DIR_GEMMI`.
+
+### 8.5 Third-party notices (MPL-2.0 executable distribution)
+
+- Add `THIRD_PARTY_NOTICES.txt` naming every third-party header compiled into
+  liboeio (gemmi v0.7.5, MPL-2.0; PEGTL as bundled by gemmi, MIT; any other
+  bundled header the build pulls in, such as fast_float), each with its
+  license and the URL and tag where its source is available, as MPL-2.0
+  section 3.2 requires.
+- Ship the license texts in `LICENSES/` (`gemmi-MPL-2.0.txt`,
+  `PEGTL-MIT.txt`, ...) and list them, with the notice file, in
+  `pyproject.toml` `license-files`, so wheels and the sdist carry them.
+- The package's own license stays MIT.
+- A test asserts the notice and license files are present in the installed
+  package metadata.
+
+### 8.6 Static-build metadata bridge
+
+Applies only when `_NEEDS_DATA_REATTACH` is true (OpenEye linked
+statically, the Windows wheel).
+
+- SWIG helpers, all acting in oeio's own registry:
+  `_bridge_pdb_pairs(mol) -> list[(str, str)]`,
+  `_bridge_mmcif_block(mol) -> str` (empty when absent),
+  `_bridge_apply(mol, pairs, block)` (replaces oeio-registry PDB pairs and
+  MMCIF block), `_bridge_clear(mol)` (removes them).
+- **Read** (every format): after each record, Python adds the C++ pairs with
+  `oechem.OEAddPDBData` and the block with `oechem.OESetMMCIFData` when the
+  Python side has none, then calls `_bridge_clear` so no data stays filed
+  under the other registry's tag, unless the conversion was lossy (see
+  "Bytes that are not UTF-8" below), in which case the oeio-registry copy
+  is kept.
+- **Write** (every format): when Python's pairs and block are the unedited
+  text of the kept oeio-registry copies, Python writes directly. Otherwise,
+  before each record, Python passes its own pairs and block to
+  `_bridge_apply`, writes, then puts the kept copies back with
+  `_bridge_apply` (after an exact read nothing was kept, so this clears),
+  leaving the caller's molecule as it was.
+- **Serialization:** `to_string`/`to_bytes`/`from_string`/`from_bytes` with a
+  `cif`/`mmcif` token go through the C++ oeio adapter on static builds too,
+  wrapped by the same apply/clear and read/clear steps.
+- **Bytes that are not UTF-8:** Python's OEChem registry cannot hold them,
+  so on a read whose conversion into Python's registry is lossy the
+  byte-exact oeio-registry copy is kept. On write, each Python pair whose
+  normalized text equals the normalized kept pair is written with the kept
+  bytes, so a Python-side edit elsewhere does not turn an untouched byte
+  into U+FFFD. Where kept pairs with different bytes share one text, the
+  record cannot be traced and Python's text is written.
+
+### 8.7 Python and docs
+
+No new Python API; `oeio.formats()` lists the handler. README format table
+and CHANGELOG updated.
+
+## 9. Testing
+
+### 9.1 Fixtures (`tests/data/mmcif/`, gzipped)
+
+wwPDB `.pdb`/`.cif` pairs (public domain): 1CRN (SSBOND, HELIX/SHEET), 3HTB
+(ligands, SEQADV, SITE, CISPEP, HET), 1L2Y (multi-model NMR), 1BNA (DNA), plus
+one small entry with alternate locations and one with REMARK 465 and MTRIX,
+each chosen during planning as the smallest file that has the feature. A
+synthetic Schrodinger-style mmCIF reproduces the motivating case (no
+occupancy/B/model columns, `ALA1`-style label components, `_chem_comp_bond`
+for every component, several `label_asym` segments on one author chain, a
+disulfide `_struct_conn`); the user's project file is not committed. A
+synthetic PDB file with interleaved non-standard records and a single
+`MODEL 1` covers ordering and explicit model numbers. A trimmed copy of
+the wwPDB 1AON file (the full header plus the ATOM/HETATM records of every
+residue its LINK, SSBOND and SITE records name; section 10.1) covers the
+REMARK 350 chain wrapping (section 6): its test reads the file unfiltered and
+asserts the whole text is lossless, LINK, SSBOND and SITE lines included,
+along with the 3-line AND CHAINS wrap. Small PDB texts in
+the style of Maestro, MOE, Phenix and docking output, written inline in the
+tests, cover files from non-wwPDB writers.
+
+### 9.2 Logical-record equality
+
+Two PDB texts are equal when, after removing MASTER and END and stably
+sorting each side's header records into canonical order (section 6, atom
+and coordinate-section records keep file order), record by record:
+
+- fixed-column records (HEADER, ATOM, HETATM, TER, CONECT, MODEL, ENDMDL,
+  SEQRES, HELIX, SHEET, SSBOND, LINK, CISPEP, CRYST1, DBREF, DBREF1, DBREF2,
+  SEQADV, MODRES, HET, FORMUL, SITE, ORIGX1-3, SCALE1-3, MTRIX1-3,
+  REMARK 2/350/465/470) match after trimming trailing whitespace;
+- free-text records (TITLE, COMPND, SOURCE, KEYWDS, EXPDTA, AUTHOR, HETNAM,
+  HETSYN) match after joining continuation lines per logical record (HETNAM
+  and HETSYN per het id) and collapsing runs of whitespace; AUTHOR also drops
+  the spaces after commas, since wwPDB wraps it there without one (KEYWDS
+  lines join with a space, so a comma space there is text);
+- passthrough records match byte for byte.
+
+### 9.3 Unit tests (gtest)
+
+- Each `mmcif_read` rule, including every missing-column default and the
+  segment rule.
+- Each mapped family: records -> `Structure` -> records equal; canonical
+  merge of mapped and passthrough records.
+- Each section 6.1 carrier: `Structure` -> mmCIF -> `Structure` equal,
+  including `extra_items` survival and removal for deleted rows, patched
+  category creation and patching, date conversion (both centuries) and
+  author-name conversion.
+- `mmcif_write` quoting table, each case re-parsed with gemmi to the same
+  value, including a multi-line value whose first line begins with `;`; a
+  value with a later line beginning with `;` raises a write error.
+- Bridge metadata passes: an OEMol carrying both PDB pairs and an MMCIF block
+  with extra items in an owned category (`_entity.formula_weight`), extra
+  items in each patched category, and an unmapped category writes all of
+  them back; an edited SEQRES pair replaces `_entity_poly_seq` rows; a
+  removed family removes its rows and their extra items; removing HEADER
+  sets the deposition date to `?`, and removing REMARK 2 sets the resolution
+  item to `?` in `_refine`, `_reflns` and `_em_3d_reconstruction`, each
+  keeping its other items, and the value does not reappear on re-read.
+- Component variant allocator, including a pre-existing `ALA1` beside a
+  second `ALA` variant.
+- Bridge field mapping in both directions, including FragmentNumber and
+  model numbers.
+- Topology: each `OEIFlavor::MMCIF` flag off in turn changes only its step.
+- Errors: syntax error at open, missing coordinate columns, duplicate items,
+  a bad block followed by a good block (resynchronization), a metadata-only
+  first block followed by a coordinate block.
+
+### 9.4 Differential tests against OEChem (per wwPDB pair)
+
+1. **Reader parity:** oeio reading `.cif` vs OEChem reading `.pdb`: atom
+   count and order, names, coordinates, residue fields (including fragment
+   and model numbers), bonds and orders, charges, title, mapped PDB pairs
+   (section 9.2 rule).
+2. **Lossless round trip:** OEChem reads `.pdb` -> oeio writes `.cif` -> oeio
+   reads -> OEChem writes `.pdb`, compared with OEChem `.pdb` -> `.pdb` under
+   section 9.2, including passthrough records. Multi-model entries compare
+   every record of the stream.
+3. **mmCIF -> mmCIF:** oeio reads `.cif` -> oeio writes -> oeio reads;
+   `structures_equal` holds between the two reads. In addition, the source
+   file and the written file are both parsed with gemmi and compared
+   directly: every unmapped category, and every unmodelled item of a
+   section 6.1 carrier, has the same raw values in both, which catches loss
+   on the first read.
+
+### 9.5 Behaviour tests
+
+- A SEQRES pair added after reading appears in the written
+  `_entity_poly_seq`; a deleted family is absent.
+- Small-molecule CIF still reads through OEChem.
+- oeio `.cif` output reads in OEChem's mmCIF reader with the same atom count.
+- The synthetic Schrodinger file yields every residue on chain R, template
+  bond orders and charges, and one SEQRES chain R joining all segments.
+- Explicit `format = OEFormat::MMCIF` uses OEChem.
+
+### 9.6 Python tests
+
+`oeio.read`/`oeio.write` on `.cif` (PDB pairs present after read),
+`to_string`/`from_string` with `"cif"`, `to_bytes(..., gzip=True)`, and the
+third-party notice files in the installed distribution. The read, write and
+serialization tests also run against a local `-DOPENEYE_USE_SHARED=OFF`
+build to exercise the section 8.6 bridge, including a PDB read whose pairs
+must be visible from Python and a Python-side SEQRES edit that must reach
+the written file.
+
+## 10. Delivery stages
+
+One plan, four stages in dependency order, a fifth added after the
+final review and a sixth for its backlog; each stage ends with its tests green and leaves the library
+releasable (the new handler is registered only in stage 4).
+
+1. **Model and PDB-record codec:** `structure.h`, `structures_equal`,
+   `pdb_records` (both directions, canonical order), section 9.3 codec tests.
+2. **mmCIF reader and OEMol bridge (read side):** gemmi FetchContent,
+   `mmcif_read`, `to_oemol` with the topology pipeline, reader-parity tests
+   and the synthetic Schrodinger test, driven through internal functions.
+3. **Writer:** `from_oemol`, `mmcif_write`, `_oeio_structure` and
+   `_oeio_pdb_record`, lossless and mmCIF -> mmCIF tests.
+4. **Integration:** `MmcifHandler`, OEChem handler changes, configuration,
+   serialization, the static-build bridge, third-party notices, Python tests, README and CHANGELOG.
+5. **Final-review fixes** (added during execution): lossless round trips of
+   files from non-wwPDB writers (blank chains, TER placement, titles, the
+   re-render rule, HET counts and order), pairs win over bond-derived
+   connections, branched entities, label-id provenance, writer edge cases
+   (block names, long tokens, keyed rows) and integration fixes.
+6. **Backlog round** (added before merge): the items the final review left
+   open, section 10.1.
+
+### 10.1 Backlog round
+
+Every entry of the branch's `BACKLOG.md` is resolved in this stage. Each
+entry is removed in the commit that resolves it, and the file is deleted
+once it is empty; an entry a verification turns into a question for the
+user stays until the user answers it.
+
+- **Codec edge cases.**
+  - A HEADER whose re-render differs (Maestro `P1PK0`, MOE ids, ISO dates)
+    stays a passthrough record and is also decoded, field by field:
+    - classification: columns 11-50, trimmed (`Metadata::classification`);
+    - deposition date: columns 51-59 when they hold a valid `dd-MMM-yy`,
+      otherwise the first valid ISO `YYYY-MM-DD` token in columns 51-80,
+      stored as ISO (`Metadata::deposition_date`); an impossible date is
+      left empty;
+    - id: the first whitespace-delimited token after the date field
+      (columns 60-80, or after the ISO token), so the idCode and line
+      number an old 80-column HEADER repeats in columns 73-80 are not part
+      of it. A 4-character PDB id goes to `Metadata::id_code`; any other
+      non-empty token goes to `Metadata::entry_id`, so it is written as
+      `_entry.id`.
+  - The decode sets `Metadata::header_verbatim` to a fingerprint of three
+    values: the classification, the deposition date and the effective id
+    (`id_code` when it is set, else `entry_id`). The effective id is the same
+    whether the Structure came from the PDB line (id in `id_code` only) or
+    back from mmCIF (`_entry.id` sets both), so a PDB -> mmCIF -> PDB round
+    trip of a non-re-renderable HEADER with a 4-character id keeps the
+    verbatim line; a test covers that case and the non-PDB id case. While
+    the values still give the fingerprint,
+    `to_pdb_records` emits the passthrough line and renders no HEADER from
+    the fields; once any of them is edited, the passthrough HEADER is dropped
+    and the fields render a regenerated one. A regenerated HEADER holds
+    `id_code` in columns 63-66, as for every HEADER; a non-PDB `entry_id`
+    has no HEADER column, so after such an edit it stays in `_entry.id` and
+    the PDB view's HEADER has no id, exactly as for an mmCIF-origin entry
+    whose `_entry.id` is not a PDB id. The fingerprint travels as
+    `_oeio_structure.header_verbatim` (section 7.3), next to the line in
+    `_oeio_pdb_record`; neither is written for a HEADER that re-renders, so
+    the wwPDB fixtures still write no `_oeio_` items. `structures_equal`
+    compares the field.
+  - AUTHOR wrapping never emits an all-space continuation line, whatever
+    the name's spacing; long names without an early space wrap within 80
+    columns and read back exactly. A comma inside one mmCIF-origin name
+    renders as the Decisions item gives and is a CHANGELOG known limit.
+  - A LINK partner's element is held in `ConnPartner::element` already. When
+    it differs from what the mmCIF reader derives for that partner (the
+    partner atom is absent from `_atom_site` and the name rules guess
+    another element, e.g. HEM `FE`), the writer adds an `_oeio_conn_element`
+    row (section 7.3) and the reader sets the element from it after building
+    the connections. No row is written when the derived element matches.
+- **COMPND SYNONYM and the writer.**
+  - The SYNONYM decoder compares names with whitespace runs collapsed and
+    ends trimmed, so a row whose spacing COMPND normalizes keeps its own row
+    on pass 2.
+  - A name COMPND cannot carry (it contains `;` followed by a COMPND token)
+    is left out of SYNONYM; its row survives through mmCIF.
+  - Row indices of `_entity_name_com` are tracked per raw category.
+  - Non-finite atom values raise `FormatError` (Decisions).
+- **Label ids and entities.**
+  - `assign_label_ids` seeds its by-name map from the Structure's described
+    non-polymer entities, so a kept ligand keeps its entity id and
+    description.
+  - An unlabelled molecule's label ids stay off the OEMol whenever
+    `from_oemol` reproduces them from the molecule plus its MMCIF block.
+  - The re-derive path parses the MMCIF block once; the pass-2 comparison
+    reuses records already built. Acceptance: on the same machine in one
+    session, the median of five runs of `from_oemol` on 1JJ2 read through
+    `oeio` (and of the write-then-read round trip
+    `from_string(to_string(mol, "mmcif"), "mmcif")`) is at most 10% above
+    the median before the change; both medians are recorded in the task
+    report.
+  - `derives_label_ids` moves to a private header shared by
+    `oemol_from.cpp` and `oemol_to.cpp`, together with the label-index
+    decision of `to_oemol`, which becomes a named, unit-tested function.
+- **Tests and tidy-up.** A cross test holds the writer's `has_pairs` and
+  the reader's equivalent to the same answer; the quiet-open test checks the
+  specific OEChem warning; one `has_gz_suffix` and one test `count_of`
+  replace the duplicates. The AND CHAINS test has one fixture,
+  `1aon_header.pdb.gz` (1PMA and 1JJ2 verified the wrap rule but were never
+  committed). It is replaced by a trimmed copy of the wwPDB 1AON file: the
+  full header plus the ATOM/HETATM records of every residue its LINK,
+  SSBOND and SITE records name, under 100 KB gzipped. The test reads the
+  file unfiltered (no stand-in residues) and asserts the whole text is
+  lossless, LINK and SSBOND lines included, along with the 3-line AND
+  CHAINS wrap.
+- **Verifications.**
+  - The `_pdbx_branch_scheme` rows the writer adds follow the convention of
+    a real wwPDB glycoprotein entry. A subchain is edited when its residues
+    in atom order no longer match its source rows one to one in order (a
+    residue added, deleted, renumbered or moved). An unedited subchain keeps
+    its source rows exactly, duplicate or gapped `num` values included. An
+    edited subchain's rows follow its residues in atom order with `num`
+    renumbered 1..n. Rows are matched by `pdb_*` first, then `auth_*`, then
+    subchain and component, the last only for a subchain renumbered as a
+    whole (no residue or row of it matched by name, the same components in
+    the same order), so a residue deleted and another added never shares a
+    row; a matched source row keeps every other value it
+    holds, except as section 7.2 lists: a row matched by `pdb_*` keeps the
+    depositor's `auth_*`, and a row matched by subchain and component (a
+    renumbered residue) takes the residue's author values in `pdb_*` and
+    keeps its `auth_*` only when they differed from its source `pdb_*`. A
+    new row takes the verified convention, the residue's author values in
+    both `pdb_*` and `auth_*`.
+    Assumption: wwPDB fills `pdb_asym_id`/`pdb_mon_id`/`pdb_seq_num` with
+    the PDB-format (author) chain, component and residue number, validate
+    via a downloaded N-glycosylated entry of under 5,000 atoms, which joins
+    the fixtures.
+  - The README's source-build commands are run as written in a throwaway
+    uv virtual environment (never a shared environment), corrected where
+    they fail, and re-run until the corrected commands succeed.
+
+## 11. Out of scope
+
+- An oeio PDB reader/writer (the codec is the first piece of one).
+- Regenerating REMARK 3/200/290/500, JRNL or REVDAT from real mmCIF
+  categories (they round-trip via passthrough instead).
+- Byte-level preservation of mmCIF layout (section 6.1 gives the
+  value-level guarantee for metadata).
+- Preserving columns of coordinate and template categories outside the
+  written column set.
+- Grouping models into conformers (`conf_test`).
+- Anisotropic displacement parameters.
+- Exposing `Structure` to Python.
+- mmJSON and BinaryCIF.

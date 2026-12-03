@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "oeio/oeio.h"
+#include "support/fixtures.h"
 
 #include <oechem.h>
 
@@ -435,60 +436,34 @@ TEST_F(OEChemHandlerTest, ConfiguredFormatMustSupportTheDirection) {
     EXPECT_THROW(oeio::read(write_temp_sdf(), std::any{rcfg}), FormatError);
 }
 
-namespace {
-std::vector<std::pair<std::string, unsigned>> titles_and_atoms(const std::string& path) {
-    std::vector<std::pair<std::string, unsigned>> out;
-    for (auto& mol : oeio::read(path)) out.emplace_back(mol.GetTitle(), mol.NumAtoms());
-    return out;
-}
-}  // namespace
+TEST_F(OEChemHandlerTest, ExplicitFormatDoesNotSilenceOEChemOpenWarnings) {
+    // Only MmcifHandler's delegation opens quietly, for ".mmcif", an
+    // extension OEChem's table lacks. A caller of OEChemHandler itself with
+    // an extension OEChem does not know still hears about it.
+    const auto* handler = FormatRegistry::instance().lookup("x.sdf");
+    ASSERT_NE(handler, nullptr);
+    ASSERT_EQ(handler->info().name, "OEChem");
+    const std::string sdf = write_temp_sdf();
+    const std::string odd_in = (tmpdir_ / "mols.oeioodd").string();
+    std::filesystem::copy_file(sdf, odd_in);
 
-TEST_F(OEChemHandlerTest, MmcifExtensionReadsAsMmcif) {
-    // OEChem names mmCIF files ".cif"; ".mmcif" is not in its table.
-    const auto cif = tmpdir_ / "m.cif";
+    oechem::ReaderConfig rcfg;
+    rcfg.format = OEChem::OEFormat::SDF;
     {
+        CapturedWarnings warnings;
+        auto src = handler->make_reader(odd_in, std::any{rcfg});
         OEChem::OEGraphMol mol;
-        OEChem::OESmilesToMol(mol, "CCO");
-        mol.SetTitle("ethanol");
-        OEChem::oemolostream ofs;
-        ASSERT_TRUE(ofs.open(cif.string()));
-        ASSERT_TRUE(ofs.SetFormat(OEChem::OEFormat::MMCIF));
-        ASSERT_EQ(OEChem::OEWriteMolecule(ofs, mol), OEChem::OEWriteMolReturnCode::Success);
+        EXPECT_TRUE(src->next(mol));
+        EXPECT_NE(warnings.str().find("Unable to set unknown read format"), std::string::npos) << warnings.str();
     }
-    const auto expected = titles_and_atoms(cif.string());
-    ASSERT_EQ(expected, (std::vector<std::pair<std::string, unsigned>>{{"ethanol", 3u}}));
 
-    // Distinct stems: on a case-insensitive filesystem (macOS default)
-    // "m.mmcif" and "M.MMCIF" would be the same file.
-    for (const char* name : {"lower.mmcif", "UPPER.MMCIF"}) {
-        const auto copy = tmpdir_ / name;
-        std::filesystem::copy_file(cif, copy);
-        EXPECT_EQ(titles_and_atoms(copy.string()), expected) << name;
-    }
-}
-
-TEST_F(OEChemHandlerTest, MmcifExtensionWritesMmcif) {
-    for (const char* name : {"out.mmcif", "out.mmcif.gz"}) {
-        const std::string path = (tmpdir_ / name).string();
-        {
-            auto writer = oeio::write(path);
-            OEChem::OEGraphMol mol;
-            OEChem::OESmilesToMol(mol, "CCO");
-            mol.SetTitle("ethanol");
-            EXPECT_TRUE(writer.append(mol)) << name;
-        }
-        // Read with the format set explicitly, so a SMILES file would not parse.
-        // Opening ".mmcif" directly makes OEChem warn about the extension.
-        OEChem::oemolistream ifs;
-        {
-            OESystem::OEScopedErrorLevelOverride quiet(OESystem::OEErrorLevel::Error);
-            ASSERT_TRUE(ifs.open(path)) << name;
-        }
-        ifs.SetFormat(OEChem::OEFormat::MMCIF);
-        OEChem::OEGraphMol back;
-        ASSERT_TRUE(OEChem::OEReadMolecule(ifs, back)) << name;
-        EXPECT_EQ(std::string(back.GetTitle()), "ethanol") << name;
-        EXPECT_EQ(back.NumAtoms(), 3u) << name;
+    oechem::WriterConfig wcfg;
+    wcfg.format = OEChem::OEFormat::SDF;
+    {
+        CapturedWarnings warnings;
+        auto sink = handler->make_writer((tmpdir_ / "out.oeioodd").string(), std::any{wcfg});
+        sink->close();
+        EXPECT_NE(warnings.str().find("Unable to set unknown write format"), std::string::npos) << warnings.str();
     }
 }
 

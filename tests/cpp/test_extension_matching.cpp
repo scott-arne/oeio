@@ -27,10 +27,13 @@ TEST(ExtensionMatchingTest, EveryOEChemExtensionResolvesToOEChem) {
     const auto& registry = FormatRegistry::instance();
     for (unsigned int fmt = 1; fmt < OEChem::OEFormat::MAXFORMAT; ++fmt) {
         for (const auto& ext : split_extensions(OEChem::OEGetFormatExtension(fmt))) {
+            // ".cif" (OEChem's CIF and MMCIF) belongs to oeio's mmCIF
+            // handler, which hands small-molecule CIF back to OEChem.
+            const std::string expected = ext == "cif" ? "mmCIF" : "OEChem";
             for (const std::string path : {"x." + ext, "x." + ext + ".gz"}) {
                 const auto* handler = registry.lookup(path);
                 ASSERT_NE(handler, nullptr) << path;
-                EXPECT_EQ(handler->info().name, "OEChem") << path;
+                EXPECT_EQ(handler->info().name, expected) << path;
             }
         }
     }

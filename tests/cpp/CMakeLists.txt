@@ -14,11 +14,28 @@ add_executable(oeio_tests
     test_oechem_handler.cpp
     test_cube_handler.cpp
     test_fchk_handler.cpp
+    test_mmcif_handler.cpp
     test_mol_range.cpp
     test_pipeline.cpp
     test_exceptions.cpp
     test_serialize.cpp
     test_read_status.cpp
+    structure/test_structure.cpp
+    structure/test_pdb_records_core.cpp
+    structure/test_pdb_records_crystal.cpp
+    structure/test_pdb_records_entity.cpp
+    structure/test_pdb_records_het.cpp
+    structure/test_pdb_records_annot.cpp
+    structure/test_pdb_records_remark.cpp
+    structure/test_pdb_records_fixtures.cpp
+    structure/test_mmcif_read.cpp
+    structure/test_mmcif_read_meta.cpp
+    structure/test_mmcif_write.cpp
+    structure/test_oemol_to.cpp
+    structure/test_reader_parity.cpp
+    structure/test_oemol_from.cpp
+    structure/test_roundtrip.cpp
+    support/fixtures.cpp
 )
 
 target_link_libraries(oeio_tests
@@ -34,6 +51,11 @@ target_link_libraries(oeio_tests
 if(TARGET OpenEye::OEQuacpac)
     target_link_libraries(oeio_tests PRIVATE OpenEye::OEQuacpac)
 endif()
+
+target_include_directories(oeio_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# The mmCIF writer tests parse written text with gemmi directly (spec 9.4
+# item 3) and include the internal carrier table, which uses gemmi types.
+target_include_directories(oeio_tests PRIVATE ${gemmi_SOURCE_DIR}/include)
 
 target_compile_definitions(oeio_tests PRIVATE
     OEIO_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../data")

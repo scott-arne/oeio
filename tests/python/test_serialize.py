@@ -154,3 +154,61 @@ class TestErrors:
     def test_malformed_string_raises(self):
         with pytest.raises(oeio.FormatError):
             oeio.from_string("this is not an sdf", "sdf")
+
+
+class TestMmcifTokens:
+    def test_to_string_cif_round_trip_keeps_pdb_data(self):
+        mol = oechem.OEGraphMol()
+        oechem.OESmilesToMol(mol, "CCO")
+        mol.SetTitle("ethanol")
+        oechem.OEAddPDBData(mol, "HEADER", "    TEST                                    01-JAN-20   9ZZZ")
+        text = oeio.to_string(mol, "cif")
+        assert "_struct_keywords.pdbx_keywords" in text
+        back = oeio.from_string(text, "mmcif")
+        assert back.NumAtoms() == 3
+        assert oechem.OEHasPDBData(back, "HEADER")
+
+    def test_to_bytes_cif_gzip(self):
+        mol = _ethanol()
+        data = oeio.to_bytes(mol, "cif", gzip=True)
+        assert data[:2] == b"\x1f\x8b"
+        assert oeio.from_bytes(data, "cif", gzip=True).NumAtoms() == 3
+
+    def test_into_variants_route_mmcif_tokens(self):
+        text = oeio.to_string(_ethanol(), ".MMCIF")
+        assert text.startswith("data_ethanol")
+        dst = oechem.OEGraphMol()
+        assert oeio.from_string_into(dst, text, "CIF") is True
+        assert dst.GetTitle() == "ethanol"
+        dst = oechem.OEGraphMol()
+        assert oeio.from_bytes_into(dst, oeio.to_bytes(_ethanol(), "cif"), "cif") is True
+        assert dst.NumAtoms() == 3
+
+    def test_truncated_gzip_cif_bytes_fail(self):
+        data = oeio.to_bytes(_ethanol(), "cif", gzip=True)
+        with pytest.raises(oeio.FormatError):
+            oeio.from_bytes(data[:-4], "cif", gzip=True)
+        assert oeio.from_bytes_into(oechem.OEGraphMol(), data[:-4], "cif", gzip=True) is False
+
+    def test_syntax_error_raises_format_error(self):
+        with pytest.raises(oeio.FormatError):
+            oeio.from_string("data_x\nloop_\n_a.b\n_a.c\n1\n", "cif")
+
+    def test_unrepresentable_value_raises_format_error(self):
+        # A passthrough value with a line starting with ";" cannot be written
+        # in CIF 1.1; the C++ FormatError reaches Python as oeio.FormatError.
+        mol = _ethanol()
+        oechem.OEAddPDBData(mol, "USER  ", "line one\n;line two")
+        with pytest.raises(oeio.FormatError, match="CIF 1.1"):
+            oeio.to_string(mol, "cif")
+        with pytest.raises(oeio.FormatError, match="CIF 1.1"):
+            oeio.to_bytes(mol, "mmcif")
+        with pytest.raises(oeio.FormatError, match="CIF 1.1"):
+            oeio.to_bytes(mol, "cif", gzip=True)
+        # The failed write leaves the caller's pairs as they were.
+        assert [(p.GetTag(), p.GetValue()) for p in oechem.OEGetPDBDataPairs(mol)] == [
+            ("USER  ", "line one\n;line two")]
+
+    def test_numeric_mmcif_code_still_uses_oechem(self):
+        text = oeio.to_string(_ethanol(), oechem.OEFormat_MMCIF)
+        assert "_oeio_" not in text

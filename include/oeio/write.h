@@ -25,7 +25,8 @@ public:
     /// \brief Construct a Writer from a MolSink.
     ///
     /// \param sink Unique pointer to the MolSink (ownership transferred).
-    explicit Writer(std::unique_ptr<MolSink> sink);
+    /// \param path The file the sink writes to, used in messages (may be empty).
+    explicit Writer(std::unique_ptr<MolSink> sink, std::string path = std::string());
 
     /// \brief Destructor automatically closes the sink.
     ~Writer();
@@ -60,8 +61,13 @@ public:
     /// \brief Close the writer and flush buffered data.
     void close();
 
+    /// \brief The file this writer writes to, as given to write() (empty when
+    /// the Writer was built from a sink without one).
+    const std::string& path() const { return path_; }
+
 private:
     std::unique_ptr<MolSink> sink_;
+    std::string path_;
 };
 
 // ============================================================================
@@ -98,7 +104,7 @@ template <typename Format>
 Writer write(const std::string& path,
              const typename Format::WriterConfig& config = {}) {
     auto sink = Format::handler()->make_writer(path, std::any(config));
-    return Writer(std::move(sink));
+    return Writer(std::move(sink), path);
 }
 
 }  // namespace oeio

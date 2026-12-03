@@ -3,6 +3,11 @@
 
 #include "oeio/pipeline.h"
 
+#include <oesystem.h>
+
+#include <cstddef>
+#include <string>
+
 namespace oeio {
 namespace detail {
 
@@ -139,16 +144,46 @@ private:
 // Pipe operators
 // ============================================================================
 
+namespace {
+
+/// Records a pipe hands its writer, and how many the writer turned down.
+struct PipeCounts {
+    std::size_t total = 0;
+    std::size_t rejected = 0;
+};
+
+PipeCounts pipe_into(MolRange& range, Writer& writer) {
+    PipeCounts counts;
+    for (auto& mol : range) {
+        ++counts.total;
+        if (!writer.append(mol)) ++counts.rejected;
+    }
+    return counts;
+}
+
+/// A pipe has no return value, so a rejected record would otherwise pass
+/// without a trace beyond the sink's own per-record message, if it has one.
+/// One summary, rather than a throw, keeps the records that were written.
+void warn_rejected(const PipeCounts& counts, const std::string& path) {
+    if (counts.rejected == 0) return;
+    OESystem::OEThrow.Warning("oeio: %zu of %zu records were not written to %s",
+                              counts.rejected, counts.total, path.c_str());
+}
+
+}  // namespace
+
 OEIO_FLATTEN void operator|(MolRange&& range, Writer&& writer) {
-    for (auto& mol : range)
-        writer.append(mol);
+    const PipeCounts counts = pipe_into(range, writer);
+    // Copied first: close() is where a sink reports a late failure, and the
+    // summary should follow those messages.
+    const std::string path = writer.path();
     writer.close();
+    warn_rejected(counts, path);
 }
 
 OEIO_FLATTEN void operator|(MolRange&& range, Writer& writer) {
-    for (auto& mol : range)
-        writer.append(mol);
     // Do not close — caller owns the writer.
+    warn_rejected(pipe_into(range, writer), writer.path());
 }
 
 // ============================================================================

@@ -6,12 +6,12 @@
 #include "oeio/format_registry.h"
 #include "oeio/oechem_config.h"
 #include "oeio/read_status.h"
+#include "oechem_internal.h"
 
 #include <oechem.h>
 #include <oesystem.h>
 
 #include <algorithm>
-#include <cctype>
 #include <cstddef>
 #include <optional>
 #include <sstream>
@@ -82,46 +82,28 @@ std::vector<std::string> oechem_extensions() {
         std::stringstream ss(list);
         std::string ext;
         while (std::getline(ss, ext, ',')) {
-            if (ext.empty()) continue;
+            // ".cif" (CIF and MMCIF in OEChem's table) belongs to
+            // MmcifHandler, which hands these files back through
+            // make_oechem_source/make_oechem_sink when OEChem should read them.
+            if (ext.empty() || ext == "cif") continue;
             add("." + ext);
             add("." + ext + ".gz");
         }
     }
-    // OEChem's table names mmCIF ".cif" and has no ".mmcif". oeio registered
-    // ".mmcif" before this list came from the table; it opens as mmCIF (see
-    // extension_alias_format).
-    add(".mmcif");
-    add(".mmcif.gz");
     return exts;
 }
 
-/// The format oeio assigns to an extension OEChem's table lacks, or 0.
-///
-/// The only such extension is ".mmcif" (optionally gzipped), which maps to
-/// OEFormat::MMCIF. Opening such a path makes OEChem warn that it cannot set a
-/// format for the extension and fall back to SMILES; the caller sets this
-/// format explicitly instead.
-unsigned int extension_alias_format(const std::string& path) {
-    std::string lower(path);
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    auto ends_with = [&lower](const std::string& suffix) {
-        return lower.size() >= suffix.size() &&
-               lower.compare(lower.size() - suffix.size(), suffix.size(), suffix) == 0;
-    };
-    if (ends_with(".gz")) lower.resize(lower.size() - 3);
-    return ends_with(".mmcif") ? OEChem::OEFormat::MMCIF : 0u;
-}
-
 /// Opens `stream` on `path`, without OEChem's warning about an unknown
-/// extension when `alias_format` (from extension_alias_format) is set and
-/// about to replace the format OEChem would pick. The error level is
-/// thread-local, so other threads' messages are unaffected.
+/// extension when `quiet` is set. Only MmcifHandler's delegation sets it: it
+/// hands over ".mmcif", an extension OEChem's table lacks, together with the
+/// explicit format that replaces the one OEChem would pick. A caller of
+/// OEChemHandler itself still hears about an extension OEChem does not know.
+/// The error level is thread-local, so other threads' messages are
+/// unaffected.
 template <typename Stream>
-bool open_quietly_if_aliased(Stream& stream, const std::string& path,
-                             unsigned int alias_format) {
-    if (alias_format == 0) return stream.open(path);
-    OESystem::OEScopedErrorLevelOverride quiet(
+bool open_stream(Stream& stream, const std::string& path, bool quiet) {
+    if (!quiet) return stream.open(path);
+    OESystem::OEScopedErrorLevelOverride quieter(
         std::max(OESystem::OEThrow.GetLevel(), OESystem::OEErrorLevel::Error));
     return stream.open(path);
 }
@@ -156,15 +138,17 @@ public:
     ///
     /// \param path The file path to read from.
     /// \param cfg Reader configuration.
-    OEChemMolSource(const std::string& path, const oechem::ReaderConfig& cfg) {
+    /// \param quiet_open Suppress OEChem's unknown-extension warning on open;
+    /// see make_oechem_source.
+    OEChemMolSource(const std::string& path, const oechem::ReaderConfig& cfg,
+                    bool quiet_open) {
         // Check the format before opening: oemolistream falls back to SMILES
         // for a format it cannot read (e.g. ".inchikey") instead of failing.
-        const unsigned int alias = extension_alias_format(path);
-        const unsigned int format = cfg.format != 0 ? cfg.format : alias;
+        const unsigned int format = cfg.format;
         if (format != 0 ? !OEChem::OEIsReadable(format) : !OEChem::OEIsReadable(path)) {
             throw FormatError("oeio: OEChem cannot read the format of '" + path + "'");
         }
-        if (!open_quietly_if_aliased(ifs_, path, alias)) {
+        if (!open_stream(ifs_, path, quiet_open)) {
             throw FileError("oeio: unable to open '" + path + "' for reading");
         }
         if (format != 0) {
@@ -281,16 +265,18 @@ public:
     ///
     /// \param path The file path to write to.
     /// \param cfg Writer configuration.
-    OEChemMolSink(const std::string& path, const oechem::WriterConfig& cfg) {
+    /// \param quiet_open Suppress OEChem's unknown-extension warning on open;
+    /// see make_oechem_sink.
+    OEChemMolSink(const std::string& path, const oechem::WriterConfig& cfg,
+                  bool quiet_open) {
         // Check the format before opening, which creates the file:
         // oemolostream falls back to SMILES for a format it cannot write
         // (e.g. ".rdf") instead of failing.
-        const unsigned int alias = extension_alias_format(path);
-        const unsigned int format = cfg.format != 0 ? cfg.format : alias;
+        const unsigned int format = cfg.format;
         if (format != 0 ? !OEChem::OEIsWriteable(format) : !OEChem::OEIsWriteable(path)) {
             throw FormatError("oeio: OEChem cannot write the format of '" + path + "'");
         }
-        if (!open_quietly_if_aliased(ofs_, path, alias)) {
+        if (!open_stream(ofs_, path, quiet_open)) {
             throw FileError("oeio: unable to open '" + path + "' for writing");
         }
         if (format != 0) {
@@ -361,7 +347,7 @@ public:
                     "using defaults");
             }
         }
-        return std::make_unique<OEChemMolSource>(path, cfg);
+        return std::make_unique<OEChemMolSource>(path, cfg, /*quiet_open=*/false);
     }
 
     std::unique_ptr<MolSink> make_writer(
@@ -377,9 +363,19 @@ public:
                     "using defaults");
             }
         }
-        return std::make_unique<OEChemMolSink>(path, cfg);
+        return std::make_unique<OEChemMolSink>(path, cfg, /*quiet_open=*/false);
     }
 };
+
+std::unique_ptr<MolSource> make_oechem_source(const std::string& path,
+                                              const oechem::ReaderConfig& cfg) {
+    return std::make_unique<OEChemMolSource>(path, cfg, /*quiet_open=*/cfg.format != 0);
+}
+
+std::unique_ptr<MolSink> make_oechem_sink(const std::string& path,
+                                          const oechem::WriterConfig& cfg) {
+    return std::make_unique<OEChemMolSink>(path, cfg, /*quiet_open=*/cfg.format != 0);
+}
 
 }  // namespace builtin
 

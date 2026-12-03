@@ -495,14 +495,15 @@ void _install_exception_types(PyObject* err,
 #include "oeio/oechem_config.h"
 using namespace oeio;
 
-// Force the linker to include oechem_handler.o and cube_handler.o from
+// Force the linker to include the built-in handlers' objects from
 // liboeio.a so that their OEIO_REGISTER_FORMAT static initializers run.
-namespace oeio { void oeio_force_link_oechem_handler(); void oeio_force_link_cube_handler(); void oeio_force_link_fchk_handler(); }
+namespace oeio { void oeio_force_link_oechem_handler(); void oeio_force_link_cube_handler(); void oeio_force_link_fchk_handler(); void oeio_force_link_mmcif_handler(); }
 static struct _OeioForceLink {
     _OeioForceLink() {
         oeio::oeio_force_link_oechem_handler();
         oeio::oeio_force_link_cube_handler();
         oeio::oeio_force_link_fchk_handler();
+        oeio::oeio_force_link_mmcif_handler();
     }
 } _oeio_force_link;
 %}
@@ -611,6 +612,25 @@ struct WriterConfig {
 // typedef) which would reference an undeclared res$argnum for this type.
 %typemap(freearg) const oeio::Bytes& "";
 
+%{
+/// \brief Encode one str bridge item (a pair's tag or value, or the MMCIF
+/// block) to UTF-8 with surrogateescape, so a non-UTF-8 byte that came out of
+/// oechem as a surrogate escape goes back in as the original byte.
+static std::string _oeio_bridge_utf8(PyObject* item) {
+    PyObject* raw = PyUnicode_AsEncodedString(item, "utf-8", "surrogateescape");
+    if (!raw) throw std::invalid_argument("oeio: PDB data and the MMCIF block must be str");
+    char* buf = nullptr;
+    Py_ssize_t len = 0;
+    if (PyBytes_AsStringAndSize(raw, &buf, &len) != 0) {
+        Py_DECREF(raw);
+        throw std::invalid_argument("oeio: PDB data and the MMCIF block must be str");
+    }
+    std::string out(buf, (size_t)len);
+    Py_DECREF(raw);
+    return out;
+}
+%}
+
 %inline %{
 namespace oeio {
 // Alias so the typemaps above bind only to the bytes entry points.
@@ -634,6 +654,105 @@ Bytes _mol_to_bytes(const OEChem::OEMolBase& mol, unsigned fmt,
 bool _mol_from_bytes(OEChem::OEMolBase& mol, const Bytes& data, unsigned fmt,
                      unsigned flavor, bool gzip) {
     return mol_from_bytes(mol, data, fmt, flavor, gzip);
+}
+
+// --- format-token entry points: the C++ string overloads, which send the
+// mmCIF tokens to oeio's adapter. Python calls these for "cif"/"mmcif" only.
+std::string _mol_to_string_token(const OEChem::OEMolBase& mol, const std::string& fmt,
+                                 unsigned flavor) {
+    return mol_to_string(mol, fmt, flavor);
+}
+bool _mol_from_string_token(OEChem::OEMolBase& mol, const std::string& data,
+                            const std::string& fmt, unsigned flavor) {
+    return mol_from_string(mol, data, fmt, flavor);
+}
+Bytes _mol_to_bytes_token(const OEChem::OEMolBase& mol, const std::string& fmt,
+                          unsigned flavor, bool gzip) {
+    return mol_to_bytes(mol, fmt, flavor, gzip);
+}
+bool _mol_from_bytes_token(OEChem::OEMolBase& mol, const Bytes& data,
+                           const std::string& fmt, unsigned flavor, bool gzip) {
+    return mol_from_bytes(mol, data, fmt, flavor, gzip);
+}
+
+// --- static-build bridge for PDB data pairs and the MMCIF block ---
+// On a static OpenEye link, oeio and Python's oechem keep separate tag
+// registries, so PDB pairs and the MMCIF block set on one side are invisible
+// to the other. These helpers read and write them through oeio's registry so
+// Python can copy them across; on a shared link Python never calls them.
+
+/// \brief List the molecule's PDB data pairs as seen through oeio's registry.
+/// \param mol Molecule to inspect.
+/// \return New reference to a list of (tag, value) str tuples.
+PyObject* _bridge_pdb_pairs(OEChem::OEMolBase& mol) {
+    PyObject* lst = PyList_New(0);
+    if (!lst) return NULL;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        const std::string tag = p->GetTag();
+        const std::string value = p->GetValue();
+        // surrogateescape matches what oechem's own GetValue returns, so a
+        // non-UTF-8 header byte does not fail the conversion here.
+        PyObject* tup = Py_BuildValue(
+            "(NN)",
+            PyUnicode_DecodeUTF8(tag.data(), (Py_ssize_t)tag.size(), "surrogateescape"),
+            PyUnicode_DecodeUTF8(value.data(), (Py_ssize_t)value.size(), "surrogateescape"));
+        if (!tup) { Py_DECREF(lst); return NULL; }
+        if (PyList_Append(lst, tup) != 0) { Py_DECREF(tup); Py_DECREF(lst); return NULL; }
+        Py_DECREF(tup);
+    }
+    return lst;
+}
+
+/// \brief Return the molecule's MMCIF block as seen through oeio's registry.
+/// \param mol Molecule to inspect.
+/// \return The block text, or "" when the molecule has none.
+std::string _bridge_mmcif_block(OEChem::OEMolBase& mol) {
+    return OEChem::OEHasMMCIFData(mol) ? OEChem::OEGetMMCIFData(mol) : std::string();
+}
+
+/// \brief Replace the molecule's oeio-registry PDB pairs and MMCIF block.
+/// \param mol Molecule to update.
+/// \param pairs Sequence of (tag, value) str 2-tuples, in record order.
+/// \param block MMCIF block str; "" clears it. Taken as a Python object, not
+/// std::string, so it gets the same surrogateescape encoding as the pairs.
+void _bridge_apply(OEChem::OEMolBase& mol, PyObject* pairs, PyObject* block) {
+    // Parse everything before touching the molecule, so a malformed list
+    // leaves it as it was.
+    const std::string block_text = _oeio_bridge_utf8(block);
+    std::vector<std::pair<std::string, std::string>> parsed;
+    const Py_ssize_t n = PySequence_Size(pairs);
+    if (n < 0) throw std::invalid_argument("oeio: PDB data pairs must be a sequence");
+    parsed.reserve((size_t)n);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* pair = PySequence_GetItem(pairs, i);
+        if (!pair) throw std::invalid_argument("oeio: cannot read PDB data pair");
+        if (!PyTuple_Check(pair) || PyTuple_Size(pair) != 2) {
+            Py_DECREF(pair);
+            throw std::invalid_argument("oeio: each PDB data pair must be a (tag, value) tuple");
+        }
+        try {
+            parsed.emplace_back(_oeio_bridge_utf8(PyTuple_GetItem(pair, 0)),
+                                _oeio_bridge_utf8(PyTuple_GetItem(pair, 1)));
+        } catch (...) {
+            Py_DECREF(pair);
+            throw;
+        }
+        Py_DECREF(pair);
+    }
+    OEChem::OEClearPDBData(mol);
+    for (const auto& [tag, value] : parsed) OEChem::OEAddPDBData(mol, tag, value);
+    if (block_text.empty()) {
+        OEChem::OEClearMMCIFData(mol);
+    } else {
+        OEChem::OESetMMCIFData(mol, block_text);
+    }
+}
+
+/// \brief Remove the oeio-registry PDB pairs and MMCIF block from a molecule.
+/// \param mol Molecule to update; data under Python's registry is untouched.
+void _bridge_clear(OEChem::OEMolBase& mol) {
+    OEChem::OEClearPDBData(mol);
+    OEChem::OEClearMMCIFData(mol);
 }
 
 unsigned _resolve_format(const std::string& fmt) { return resolve_format(fmt); }
@@ -915,8 +1034,8 @@ _WriterHandle* _open_writer(const std::string& path, const oechem::WriterConfig&
             a grid-less CUBE write).
         """
         if not grids:
-            return self.append_mol(mol)
-        return self.append_grids(mol, list(grids))
+            return _write_bridged(mol, self.append_mol)
+        return _write_bridged(mol, self.append_grids, list(grids))
 %}
 }
 
@@ -958,6 +1077,129 @@ def _needs_data_reattach():
 _NEEDS_DATA_REATTACH = _needs_data_reattach()
 
 
+def _oechem_text(text):
+    """Return ``text`` in a form Python's ``oechem`` setters accept.
+
+    The bridge hands bytes that are not UTF-8 (e.g. a Latin-1 header byte) to
+    Python as surrogate escapes, which ``oechem.OEAddPDBData`` and
+    ``OESetMMCIFData`` reject. Replacing just those bytes with U+FFFD keeps a
+    stray byte from failing the whole read.
+
+    :param text: A str from the bridge.
+    :returns: ``text``, or a copy with invalid bytes replaced.
+    """
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def _oechem_pairs(pairs):
+    """Return bridge ``(tag, value)`` pairs with :func:`_oechem_text` applied."""
+    return [(_oechem_text(tag), _oechem_text(value)) for tag, value in pairs]
+
+
+def _reattach_structure_data(mol):
+    """Copy C++-set PDB data pairs and the MMCIF block into Python's registry.
+
+    On a static OpenEye link, oeio's readers attach PDB pairs and the MMCIF
+    block under oeio's tag registry, where Python's ``oechem`` cannot see them.
+    This copies them across unless Python already sees its own.
+
+    When the copy is exact, the oeio-registry copies are removed, so a later
+    write cannot pick up stale data that the caller edited from Python. When
+    it is not (a byte that is not UTF-8, which Python's ``oechem`` setters
+    cannot hold), they stay as the byte-exact original, and
+    :func:`_write_bridged` writes each pair, and the block, from them for as
+    long as Python's copy of that pair or block is unedited. Call only when
+    :data:`_NEEDS_DATA_REATTACH`.
+
+    :param mol: The molecule just read from C++.
+    """
+    from openeye import oechem
+
+    pairs = _bridge_pdb_pairs(mol)
+    block = _bridge_mmcif_block(mol)
+    text_pairs = _oechem_pairs(pairs)
+    text_block = _oechem_text(block)
+    if pairs and not oechem.OEHasPDBData(mol):
+        for tag, value in text_pairs:
+            oechem.OEAddPDBData(mol, tag, value)
+    if block and not oechem.OEHasMMCIFData(mol):
+        oechem.OESetMMCIFData(mol, text_block)
+    if text_pairs == pairs and text_block == block:
+        _bridge_clear(mol)
+
+
+def _merge_kept_pairs(pairs, kept_pairs):
+    """Return Python's pairs, each unedited one replaced by its kept original.
+
+    A pair is unedited when its text equals a kept pair's text under
+    :func:`_oechem_text`, which is how the read put it into Python's registry.
+    The kept pair holds the bytes as read, so a non-UTF-8 byte in a pair the
+    caller left alone is written as read rather than as U+FFFD, even when
+    another pair was edited.
+
+    Kept pairs whose bytes differ but whose text is the same (0xC9 and 0xD1
+    both become U+FFFD) look identical from Python, so an edit that removes
+    or moves one of them cannot be traced to a record. For such text, every
+    Python pair is written as Python holds it: mapping by order could give a
+    survivor the bytes of the record the caller removed. Text whose kept
+    pairs all hold the same bytes maps to those bytes, which are then the
+    pair's own whichever record it came from.
+
+    :param pairs: Python's ``(tag, value)`` pairs, in record order.
+    :param kept_pairs: The oeio-registry pairs from :func:`_bridge_pdb_pairs`.
+    :returns: The pairs to hand to C++, in Python's order.
+    """
+    originals = {}
+    for raw in kept_pairs:
+        originals.setdefault((_oechem_text(raw[0]), _oechem_text(raw[1])), set()).add(raw)
+    merged = []
+    for pair in pairs:
+        same = originals.get((_oechem_text(pair[0]), _oechem_text(pair[1])))
+        merged.append(next(iter(same)) if same and len(same) == 1 else pair)
+    return merged
+
+
+def _write_bridged(mol, write, *args):
+    """Call ``write(mol, *args)`` with Python's PDB data visible to C++.
+
+    On a static OpenEye link, the PDB pairs and MMCIF block a caller sees from
+    Python live under Python's tag registry, so oeio's writers would miss them.
+    For the duration of the write, Python's pairs and block replace the
+    oeio-registry copies kept by :func:`_reattach_structure_data`, so a
+    Python-side edit wins; but each pair, and the block, that Python holds
+    unedited is written from the kept copy, which is byte-exact, wherever the
+    kept copy it came from is unambiguous (see :func:`_merge_kept_pairs`).
+    The kept copies are put back afterwards, leaving the molecule as it was.
+    On a shared link this calls ``write`` directly.
+
+    :param mol: The molecule to write.
+    :param write: The C++ write entry point; ``mol`` is its first argument.
+    :param args: Further arguments for ``write``.
+    :returns: Whatever ``write`` returns.
+    """
+    if not _NEEDS_DATA_REATTACH:
+        return write(mol, *args)
+    from openeye import oechem
+
+    pairs = [(p.GetTag(), p.GetValue()) for p in oechem.OEGetPDBDataPairs(mol)]
+    block = oechem.OEGetMMCIFData(mol) if oechem.OEHasMMCIFData(mol) else ""
+    kept_pairs = _bridge_pdb_pairs(mol)
+    kept_block = _bridge_mmcif_block(mol)
+    unedited_block = _oechem_text(kept_block) == block
+    if unedited_block and _oechem_pairs(kept_pairs) == pairs:
+        return write(mol, *args)
+    _bridge_apply(mol, _merge_kept_pairs(pairs, kept_pairs),
+                  kept_block if unedited_block else block)
+    try:
+        return write(mol, *args)
+    finally:
+        _bridge_apply(mol, kept_pairs, kept_block)
+
+
 class Reader:
     """Iterable, closeable molecule reader.
 
@@ -987,13 +1229,16 @@ class Reader:
         under the other registry's integer tag and ``GetData("Total Energy")``
         misses; here each value is surfaced by name (resolved through oeio's
         registry) and re-attached under Python's registry when not already
-        visible. Idempotent, so it is safe to call after every read.
+        visible. PDB data pairs and the MMCIF block, which this enumeration
+        does not reach, cross over through :func:`_reattach_structure_data`.
+        Idempotent, so it is safe to call after every read.
 
         Gated on a shared build (see :func:`_needs_data_reattach`) so the read
         hot path pays nothing where re-attach would be a no-op.
         """
         if not _NEEDS_DATA_REATTACH:
             return
+        _reattach_structure_data(mol)
         for name, value in self._handle.generic_data_pairs(mol):
             if not mol.HasData(name):
                 mol.SetData(name, value)

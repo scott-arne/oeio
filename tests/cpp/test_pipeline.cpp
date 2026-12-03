@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "oeio/oeio.h"
+#include "support/fixtures.h"
 
 #include <oechem.h>
 
@@ -292,6 +293,72 @@ TEST_F(PipelineTest, FilterAndTransformForwardPosition) {
     ASSERT_TRUE(transformed->next(mol));
     ASSERT_TRUE(transformed->next(mol));
     EXPECT_EQ(transformed->position(), after_two);
+}
+
+namespace {
+
+/// A molecule the mmCIF writer rejects: a passthrough value with a line
+/// starting with ';' cannot be written in CIF 1.1.
+void make_unwritable(OEChem::OEMolBase& mol) {
+    if (std::string(mol.GetTitle()) == "methane")
+        OEChem::OEAddPDBData(mol, "USER  ", "line one\n;line two");
+}
+
+}  // namespace
+
+TEST_F(PipelineTest, PipeWarnsOnceAboutRejectedRecords) {
+    const std::string in_path = write_test_molecules();
+    const std::string out_path = (tmpdir_ / "out.cif").string();
+    CapturedWarnings warnings;
+    oeio::transform(oeio::read(in_path), make_unwritable) | oeio::write(out_path);
+    const std::string text = warnings.str();
+    const std::string summary = "oeio: 1 of 4 records were not written to " + out_path;
+    EXPECT_EQ(count_of(text, summary), 1u) << text;
+    // The summary comes after the writer closed, so after its own warnings.
+    EXPECT_GT(text.find(summary), text.find("methane")) << text;
+    EXPECT_EQ(count_molecules(out_path), 3);
+}
+
+TEST_F(PipelineTest, PipeIntoBorrowedWriterWarnsAboutRejectedRecords) {
+    const std::string in_path = write_test_molecules();
+    const std::string out_path = (tmpdir_ / "borrowed.cif").string();
+    CapturedWarnings warnings;
+    {
+        auto writer = oeio::write(out_path);
+        oeio::transform(oeio::read(in_path), make_unwritable) | writer;
+        EXPECT_EQ(count_of(warnings.str(), "oeio: 1 of 4 records were not written to " + out_path), 1u)
+            << warnings.str();
+    }
+    EXPECT_EQ(count_molecules(out_path), 3);
+}
+
+namespace {
+
+/// A user-defined format for the compile-time write<Format>() overload.
+struct CifFormat {
+    using WriterConfig = oeio::oechem::WriterConfig;
+    static const FormatHandler* handler() {
+        return FormatRegistry::instance().lookup("x.cif");
+    }
+};
+
+}  // namespace
+
+TEST_F(PipelineTest, PipeIntoCompileTimeWriterNamesThePath) {
+    const std::string in_path = write_test_molecules();
+    const std::string out_path = (tmpdir_ / "typed.cif").string();
+    CapturedWarnings warnings;
+    oeio::transform(oeio::read(in_path), make_unwritable) | oeio::write<CifFormat>(out_path);
+    EXPECT_EQ(count_of(warnings.str(), "oeio: 1 of 4 records were not written to " + out_path), 1u)
+        << warnings.str();
+    EXPECT_EQ(count_molecules(out_path), 3);
+}
+
+TEST_F(PipelineTest, PipeWithEveryRecordWrittenIsSilent) {
+    const std::string in_path = write_test_molecules();
+    CapturedWarnings warnings;
+    oeio::read(in_path) | oeio::write((tmpdir_ / "all.cif").string());
+    EXPECT_EQ(warnings.str(), "");
 }
 
 }  // namespace test
