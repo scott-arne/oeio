@@ -102,7 +102,7 @@ _entity_poly.pdbx_strand_id A
 }
 ```
 
-`written_name_rows` returns raw gemmi values, quotes included, as the neighbouring tests show. Add a second test, `Roundtrip.UneditedSourceKeepsUndelimitableValues`, with the same shape for SOURCE: an `_entity_src_gen` item the reader maps to a SOURCE token (read `EntityCompndAndGenSource` in `tests/cpp/structure/test_mmcif_read_meta.cpp:260` for the items and the tokens they map to; `pdbx_gene_src_scientific_name` -> `ORGANISM_SCIENTIFIC` is one) whose value holds `; EXPRESSION_SYSTEM: X` (e.g. `'HOMO SAPIENS; EXPRESSION_SYSTEM: X'`). After `written_after_pairs_pass`, reading the written block back gives the same value for that item (compare raw values with a gemmi lookup as `written_name_rows` does, or through the Structure field the reader fills).
+`written_name_rows` returns raw gemmi values, quotes included, as the neighbouring tests show. Also give the source entity an `_entity.pdbx_ec` value (a COMPND `EC` token; check the item name against `EntityCompndAndGenSource` in `tests/cpp/structure/test_mmcif_read_meta.cpp:260`) and assert that `back` has the same COMPND spec tokens for entity 1 and the same `strand_ids` as `s`, so a restore that skips the tokens or the CHAIN list fails. Add a second test, `Roundtrip.UneditedSourceKeepsUndelimitableValues`, with the same shape for SOURCE: an `_entity_src_gen` item the reader maps to a SOURCE token (read `EntityCompndAndGenSource` in `tests/cpp/structure/test_mmcif_read_meta.cpp:260` for the items and the tokens they map to; `pdbx_gene_src_scientific_name` -> `ORGANISM_SCIENTIFIC` is one) whose value holds `; EXPRESSION_SYSTEM: X` (e.g. `'HOMO SAPIENS; EXPRESSION_SYSTEM: X'`). After `written_after_pairs_pass`, reading the written block back gives the same value for that item (compare raw values with a gemmi lookup as `written_name_rows` does), and the read-back entity's full SOURCE token list equals the source Structure's.
 
 - [ ] **Step 2: Run the tests to verify they fail.** `cmake --build build-mmcif -j 8 && build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.UneditedCompnd*:Roundtrip.UneditedSource*'`. Expected: FAIL, the description comes back cut at `; EC:`.
 
@@ -126,14 +126,14 @@ git commit -m "fix: keep block values of an unedited COMPND or SOURCE family on 
 
 ### Task 2: A re-rendered HEADER's idCode replaces the held entry id
 
-**Risk tier:** low — single-function rule copied from the adjacent branch; the plan gives the complete code and test.
+**Risk tier:** standard — behaviour change reached through the OEMol bridge; tested at the codec and through `from_oemol`.
 
 **Depends on:** none
 
 **Files:**
 - Modify: `src/structure/pdb_records.cpp` (`read_free_text`, the `map_or_pass` branch)
 - Modify: `BACKLOG.md` (remove "Stale entry id after a re-rendered HEADER edit")
-- Test: `tests/cpp/structure/test_roundtrip.cpp`
+- Test: `tests/cpp/structure/test_roundtrip.cpp`, `tests/cpp/structure/test_oemol_from.cpp`
 
 **Interfaces:**
 - Consumes: `header_with_id(classification, iso_date, id)` and `pdb_headers(...)` test helpers, `from_pdb_records`, `write_mmcif_block`, `read_metadata_text` (all used by `LooseHeaderIdReplacesStaleEntryId`).
@@ -167,9 +167,33 @@ TEST(Roundtrip, RenderedHeaderIdReplacesStaleEntryId) {
 }
 ```
 
+Then the path where the defect shows, in `tests/cpp/structure/test_oemol_from.cpp` after `LooseHeaderIdReplacesTheBlockEntryId` (which it mirrors): an mmCIF-origin molecule whose HEADER pair is edited to another idCode.
+
+```cpp
+/// An mmCIF-origin molecule (block with _entry.id 1ABC) whose HEADER pair is
+/// edited to idCode 2XYZ, in the form that re-renders as wwPDB's: the
+/// written _entry.id follows the edit, not the block.
+TEST(FromOEMol, RenderedHeaderIdReplacesTheBlockEntryId) {
+    OEChem::OEGraphMol mol;
+    add_atom(mol, "N", OEChem::OEElemNo::N, "GLY", 1, 0.0);
+    add_atom(mol, "CA", OEChem::OEElemNo::C, "GLY", 1, 1.458);
+    add_atom(mol, "C", OEChem::OEElemNo::C, "GLY", 1, 2.009);
+    add_atom(mol, "O", OEChem::OEElemNo::O, "GLY", 1, 3.0);
+    OEChem::OEAddPDBData(mol, "HEADER", "    TRANSFERASE                             20-AUG-07   2XYZ");
+    OEChem::OESetMMCIFData(mol, "data_1ABC\n_entry.id 1ABC\n");
+    const Structure s = from_oemol(mol);
+    std::ostringstream written;
+    write_mmcif_block(s, written);
+    EXPECT_NE(written.str().find("_entry.id 2XYZ\n"), std::string::npos) << written.str();
+    EXPECT_EQ(written.str().find("_entry.id 1ABC"), std::string::npos) << written.str();
+}
+```
+
+Better still, if it fits in a few lines: read a real mmCIF block (e.g. `oeio::test::MINIMAL_ATOMS` with `_entry.id 1ABC` and a `_struct_keywords`/`_pdbx_database_status` pair that renders a wwPDB HEADER), `to_oemol` it, replace its HEADER pair's idCode, and write through `from_oemol`; keep the hand-built molecule above either way.
+
 If the first `from_pdb_records` call does not take the mapped branch (check `s.meta.header_verbatim` is empty; the line must re-render exactly), adjust the spacing of the HEADER value until `render_header` reproduces it: classification in columns 11-50, date in 51-59, three spaces, idCode in 63-66.
 
-- [ ] **Step 2: Run it to verify it fails.** `cmake --build build-mmcif -j 8 && build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.RenderedHeaderIdReplacesStaleEntryId'`. Expected: FAIL on `entry_id` still `OLD1`.
+- [ ] **Step 2: Run it to verify it fails.** `cmake --build build-mmcif -j 8 && build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.RenderedHeaderIdReplacesStaleEntryId:FromOEMol.RenderedHeaderIdReplacesTheBlockEntryId'`. Expected: both FAIL on the old entry id.
 
 - [ ] **Step 3: Implement.** In `read_free_text` (`src/structure/pdb_records.cpp`), the mapped branch becomes:
 
@@ -192,7 +216,7 @@ If the first `from_pdb_records` call does not take the mapped branch (check `s.m
 - [ ] **Step 6: Commit.**
 
 ```bash
-git add src/structure/pdb_records.cpp tests/cpp/structure/test_roundtrip.cpp BACKLOG.md
+git add src/structure/pdb_records.cpp tests/cpp/structure/test_roundtrip.cpp tests/cpp/structure/test_oemol_from.cpp BACKLOG.md
 git diff --cached | python3 ~/.claude/scripts/realval-scan.py
 git commit -m "fix: let a re-rendered HEADER idCode replace the held entry id"
 ```
@@ -201,7 +225,7 @@ git commit -m "fix: let a re-rendered HEADER idCode replace the held entry id"
 
 ### Task 3: Branch-scheme matching starts with the convention that names more residues
 
-**Risk tier:** standard — changes row matching in the branch-scheme writer.
+**Risk tier:** high — changes row selection in a writer of durable `_pdbx_branch_scheme` records.
 
 **Depends on:** none
 
@@ -216,9 +240,24 @@ git commit -m "fix: let a re-rendered HEADER idCode replace the held entry id"
 
 **Behaviour (spec 10.2, third bullet):** Before any row is taken, score each name convention by running its name pass alone, exactly as `pass` does (greedy, residues in atom order, first unused row), on scratch `used`/`match` copies. A score is (residues matched, residues matched in order): a residue is in order when its row is the k-th row of its subchain in `source_order` (the per-`asym_id` row lists the function already builds; move that block above the scoring) and the residue is the k-th residue of its `label_asym_id` in atom order. Compare scores lexicographically; run `pass(Found::BY_AUTH, ...)` first only when the `auth_*` score is greater, otherwise `pass(Found::BY_PDB, ...)` first, as today. Everything after the two passes is unchanged: `Found::BY_PDB` still means "keeps the depositor's auth_*", and `Found::BY_AUTH` still means the residue sets `auth_*` and the row keeps its `pdb_*`.
 
-- [ ] **Step 1: Write the failing test.** Build the auth-convention source from the 1A14 fixture: read `1a14.cif.gz` (as `GlycoproteinBranchSchemeFollowsRenumberedGlycan` does), then edit the `_pdbx_branch_scheme` raw category the Structure holds (find it in `s.extra_rows`; see how `regenerate_branch_scheme` finds it with `find_raw(cats, "_pdbx_branch_scheme")`) so that, for subchain D, each row's `auth_*` hold the residue's coordinates values (author chain, component, number, as `pdb_*` hold them in the fixture) and its `pdb_*` hold label-style values: `pdb_asym_id` = the author chain (`A`), `pdb_mon_id` = the component, `pdb_seq_num` = the row's `num`. Then renumber the coordinates of subchain D so that author numbers are offset from `num` (e.g. `seq_num += 1`, and the same new numbers in the edited `auth_seq_num`), which makes the `pdb_*` triple of some row equal another residue's author values (residue at num n+1 with the same component as row n). Pick the offset so at least one such collision exists with equal components (NAG 1 / NAG 2 in 1A14's subchain D: author numbers 2 and 3 against nums 1, 2, 3 collide on NAG 2), and assert that collision exists in the test so it cannot silently stop testing anything. Write the block and assert the written `_pdbx_branch_scheme` rows for subchain D equal the edited source rows exactly (use `row_maps`). Put the source construction in a helper taking the per-residue author numbers, so a second test can reuse it.
+- [ ] **Step 1: Write the failing tests.** 1A14 cannot provide the alternate convention (its glycan has label asym `D` on author chain `A`), so build a synthetic block. Add a helper in `tests/cpp/structure/test_roundtrip.cpp`:
 
-  Second test (the tie-break): the same auth-convention construction, but instead of an offset, swap the author numbers of two same-component residues of subchain D (MAN 5 and MAN 6 in 1A14: coordinates and `auth_seq_num` become 6 and 5, `pdb_seq_num` stays the row's `num`). Both conventions now match every residue, and only the in-order count tells them apart. Assert that both conventions match all six residues (so the test exercises the tie-break) and that the written rows equal the edited source rows exactly.
+```cpp
+/// An mmCIF block whose only chain is a glycan in the convention some
+/// non-wwPDB writers use: label asym B on author chain B, `_atom_site` author
+/// numbers \p author (one per residue, in order), and a branch scheme whose
+/// auth_* hold those author values while pdb_* hold label values (chain B,
+/// the component, num). Residues are NAG NAG BMA MAN MAN MAN, one C1 atom each.
+std::string auth_convention_glycan(const std::vector<int>& author);
+```
+
+  The block: `data_t`; `_entity` one row, id `1`, type `branched`; `_pdbx_entity_branch` row for entity 1 (type `oligosaccharide`), if the reader needs one to treat the entity as branched (read `MmcifToMmcif_Branched` at `tests/cpp/structure/test_roundtrip.cpp:1936` for a minimal branched block the reader accepts and copy its shape); `_struct_asym` row B / entity 1; an `_atom_site` loop with one HETATM per residue (`label_asym_id` B, `auth_asym_id` B, `label_entity_id` 1, `label_comp_id` = `auth_comp_id` = the component, `label_seq_id` `.`, `auth_seq_id` = `author[k]`, atom `C1`, element C, distinct coordinates); and a `_pdbx_branch_scheme` loop with columns `asym_id entity_id mon_id num pdb_asym_id pdb_mon_id pdb_seq_num auth_asym_id auth_mon_id auth_seq_num hetero`, row k = `B 1 <comp> <k> B <comp> <k> B <comp> <author[k-1]> n`.
+
+  Each test first reads the block and asserts the premise: every residue's `label_asym_id` equals its chain's `auth_id` (`B`), and the scheme rows read back as written. Then:
+
+  (a) `auth_convention_glycan({2, 3, 4, 5, 6, 7})`, author numbers offset from `num` by one. Assert the collision exists: the `pdb_*` triple of row 2 (`B NAG 2`) equals the author values of residue 1. Write the block with `write_mmcif_block` and assert the written `_pdbx_branch_scheme` rows equal the source rows exactly (`row_maps` on both).
+
+  (b) The tie-break: `auth_convention_glycan({1, 2, 3, 4, 6, 5})`, MAN 5 and MAN 6 swapping author numbers. Assert that both conventions name all six residues (each residue's author triple appears among the rows' `pdb_*` triples and among their `auth_*` triples), so only the in-order count tells them apart, then that the written rows equal the source rows exactly.
 
 - [ ] **Step 2: Run it to verify it fails.** `cmake --build build-mmcif -j 8 && build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.*BranchScheme*'`. Expected: both new tests FAIL (rows swapped or renumbered); every other branch-scheme test passes.
 
@@ -240,7 +279,7 @@ git commit -m "fix: match branch-scheme rows by the convention that names more r
 
 ### Task 4: One partner-atom element index for the writer and the reader
 
-**Risk tier:** standard — moves shared lookup code between the reader and the writer.
+**Risk tier:** high — changes how the writer decides which durable `_oeio_conn_element` rows to write, and moves reader lookup code.
 
 **Depends on:** none
 
@@ -253,7 +292,7 @@ git commit -m "fix: match branch-scheme rows by the convention that names more r
 
 **Interfaces:**
 - Consumes: `ConnPartner` (`include/oeio/structure/structure.h`), `derived_conn_element(const ConnPartner&, const std::string*)`.
-- Produces, in `mmcif_carriers.h` (namespace `oeio::structure`):
+- Produces, in `mmcif_carriers.h` (namespace `oeio::structure`; add `#include <unordered_map>` and `#include <string>` to the header if they are not included directly):
 
 ```cpp
 /// \brief Elements and author names of the atoms connection partners name,
@@ -302,7 +341,7 @@ git commit -m "refactor: share one partner-atom element index between the mmCIF 
 
 **Risk tier:** standard — documentation of a matching rule plus a pinning test; the wording must match the code exactly. Sections 7.2 and 10.1 of the spec were already amended with the spec; this task brings the CHANGELOG and the code comment in line.
 
-**Depends on:** Task 3
+**Depends on:** Task 1, Task 2, Task 3, Task 4
 
 **Files:**
 - Modify: `CHANGELOG.md` (`:57-68` branched-entity bullet; known limits)
@@ -362,7 +401,7 @@ TEST(Roundtrip, GlycoproteinBranchSchemePartialRenumberGetsFreshRow_A14) {
 
 - [ ] **Step 4: Code comment.** If the doc comment above `regenerate_branch_scheme` says a new residue is "never heir to a deleted residue's row" without the scope, scope it the same way (one clause). No code change.
 
-- [ ] **Step 5: Remove the entries** "2026-12-03: Branch-scheme "never inherits" wording overstates the rule" and "2026-12-03: Partial glycan renumbering drops depositor auth_*" from `BACKLOG.md`. If `BACKLOG.md` is then empty, delete it (`git rm BACKLOG.md`).
+- [ ] **Step 5: Remove the entries** "2026-12-03: Branch-scheme "never inherits" wording overstates the rule" and "2026-12-03: Partial glycan renumbering drops depositor auth_*" from `BACKLOG.md`. Tasks 1-4 have removed the other four entries by then, so `BACKLOG.md` is empty: delete it (`git rm BACKLOG.md`). If any entry remains, stop and report it rather than deleting the file.
 
 - [ ] **Step 6: Run the suite** `ctest --test-dir build-mmcif --output-on-failure`, then commit:
 
