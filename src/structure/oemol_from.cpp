@@ -26,6 +26,7 @@
 #include "oeio/structure/pdb_records.h"
 #include "oemol_internal.h"
 #include "pdb_format.h"
+#include "pdb_records_internal.h"
 
 namespace oeio {
 namespace structure {
@@ -432,12 +433,7 @@ void restore_family(Structure& s, const Structure& block, bool is_compnd) {
         }
         // from_pdb_records decided this from the parsed family; the block's
         // MOLECULE tokens now decide it.
-        s.meta.pdb_title_without_molecule =
-            !s.meta.title.empty() && !std::any_of(s.entities.begin(), s.entities.end(), [](const Entity& e) {
-                return std::any_of(e.compnd.begin(), e.compnd.end(), [](const SpecToken& t) {
-                    return t.first == "MOLECULE" && !t.second.empty();
-                });
-            });
+        s.meta.pdb_title_without_molecule = title_without_molecule(s);
     }
     // A family the codec could not reproduce passed through verbatim, and
     // typed again it would be written twice; the block's own passthrough

@@ -69,6 +69,11 @@ bool header_verbatim_stale(const Metadata& m);
 /// HEADER (the first HEADER there), or npos when header_verbatim_stale is false.
 std::size_t stale_header_index(const Structure& s);
 
+/// \brief Metadata::pdb_title_without_molecule as the COMPND tokens decide
+/// it: \p s has a title and no entity has a non-empty MOLECULE token, so the
+/// title alone names the molecule.
+bool title_without_molecule(const Structure& s);
+
 // HEADER, TITLE, KEYWDS, EXPDTA, AUTHOR.
 void write_free_text(const Structure& s, std::vector<PdbRecord>& out);
 void read_free_text(const std::vector<PdbRecord>& records, Structure& s);

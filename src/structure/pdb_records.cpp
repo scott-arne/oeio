@@ -288,6 +288,14 @@ bool header_verbatim_stale(const Metadata& m) {
     return !m.header_verbatim.empty() && header_fingerprint(m) != m.header_verbatim;
 }
 
+bool title_without_molecule(const Structure& s) {
+    const bool any_molecule = std::any_of(s.entities.begin(), s.entities.end(), [](const Entity& e) {
+        return std::any_of(e.compnd.begin(), e.compnd.end(),
+                           [](const SpecToken& t) { return t.first == "MOLECULE" && !t.second.empty(); });
+    });
+    return !s.meta.title.empty() && !any_molecule;
+}
+
 std::size_t stale_header_index(const Structure& s) {
     if (!header_verbatim_stale(s.meta)) return std::string::npos;
     for (std::size_t i = 0; i < s.extra_pdb_records.size(); ++i) {
@@ -611,11 +619,7 @@ void from_pdb_records(const std::vector<PdbRecord>& records, Structure& s) {
     s.extra_pdb_positions = rank_positions(records, s.extra_pdb_records);
     // Recorded only where it changes the title, so a file with a MOLECULE
     // (every wwPDB file) carries no private mmCIF item for it.
-    const bool any_molecule = std::any_of(s.entities.begin(), s.entities.end(), [](const Entity& e) {
-        return std::any_of(e.compnd.begin(), e.compnd.end(),
-                           [](const SpecToken& t) { return t.first == "MOLECULE" && !t.second.empty(); });
-    });
-    s.meta.pdb_title_without_molecule = !s.meta.title.empty() && !any_molecule;
+    s.meta.pdb_title_without_molecule = title_without_molecule(s);
 }
 
 }  // namespace structure
