@@ -281,7 +281,7 @@ git commit -m "fix: match branch-scheme rows by the convention that names more r
 
 **Risk tier:** high — changes how the writer decides which durable `_oeio_conn_element` rows to write, and moves reader lookup code.
 
-**Depends on:** none
+**Depends on:** Task 3
 
 **Files:**
 - Modify: `src/structure/mmcif_carriers.h`, `src/structure/mmcif_carriers.cpp` (declare and define the shared index)
