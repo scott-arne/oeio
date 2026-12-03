@@ -1,9 +1,3 @@
-# 2026-12-03: COMPND values containing "; TOKEN:"
-
-When the first SYNONYM name or a MOLECULE value contains text such as `; EC:`, or the last SYNONYM name ends in `;`, the COMPND parse splits the value at that text, so it does not survive from_oemol's PDB-pair pass (pass 2). This predates the backlog round.
-
-Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-03-mmcif-backlog-round.md (Task 2)
-
 # 2026-12-03: Stale entry id after a re-rendered HEADER edit
 
 A HEADER that re-renders as a wwPDB HEADER (the `map_or_pass` branch) keeps the `_entry.id` held from the MMCIF block. Editing the idCode pair of an mmCIF-origin molecule therefore still writes the old `_entry.id`. The loose-HEADER branch no longer has this problem; the re-rendered branch is untested. This predates the backlog round.

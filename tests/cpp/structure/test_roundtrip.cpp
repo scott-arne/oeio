@@ -709,6 +709,74 @@ TEST(Roundtrip, CompndUnsafeSynonymStaysOutOfCompnd) {
     }
 }
 
+/// A value PDB text cannot delimit ("; EC: " inside MOLECULE or the first
+/// name, a last name ending in ';') splits when COMPND is parsed back. An
+/// unedited COMPND keeps the block's values even when another edit forces
+/// the bridge's second pass.
+TEST(Roundtrip, UneditedCompndKeepsUndelimitableValues) {
+    const std::string source = std::string(R"(data_t
+_struct.title 'A TITLE'
+_entity.id 1
+_entity.type polymer
+_entity.pdbx_description 'TEST PROTEIN; EC: 1.1.1.1'
+_entity.pdbx_ec 3.3.3.3
+loop_
+_entity_name_com.entity_id
+_entity_name_com.name
+1 'FIRST; EC: 2.2.2.2'
+1 'SECOND NAME;'
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id A
+)") + oeio::test::MINIMAL_ATOMS;
+    const Structure s = MmcifDocument(source, "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].description, "TEST PROTEIN; EC: 1.1.1.1") << text;
+    EXPECT_EQ(written_name_rows(text), (std::vector<std::string>{"'FIRST; EC: 2.2.2.2'", "'SECOND NAME;'"}))
+        << text;
+    EXPECT_EQ(back.entities[0].compnd, s.entities[0].compnd) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, s.entities[0].strand_ids) << text;
+    // Restored, the family is typed again: no passthrough copy of its records
+    // and no flag saying the title has no MOLECULE.
+    for (const PdbRecord& r : back.extra_pdb_records) EXPECT_NE(r.first, "COMPND") << r.second;
+    EXPECT_EQ(text.find("pdb_title_without_molecule"), std::string::npos) << text;
+    EXPECT_EQ(text.find("compnd_absent"), std::string::npos) << text;
+}
+
+/// The SOURCE counterpart: a SOURCE-mapped value holding
+/// "; EXPRESSION_SYSTEM: " keeps the block's value while SOURCE is unedited.
+TEST(Roundtrip, UneditedSourceKeepsUndelimitableValues) {
+    const std::string source = std::string(R"(data_t
+_entity.id 1
+_entity.type polymer
+_entity.src_method man
+_entity.pdbx_description 'TEST PROTEIN'
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id A
+_entity_src_gen.entity_id 1
+_entity_src_gen.pdbx_src_id 1
+_entity_src_gen.pdbx_gene_src_scientific_name 'HOMO SAPIENS; EXPRESSION_SYSTEM: X'
+)") + oeio::test::MINIMAL_ATOMS;
+    const Structure s = MmcifDocument(source, "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    const std::string text = written_after_pairs_pass(s);
+    const gemmi::cif::Document doc = gemmi::cif::read_memory(text.data(), text.size(), "w");
+    gemmi::cif::Block block = doc.blocks.at(0);
+    std::vector<std::string> names;
+    for (const auto& row : block.find("_entity_src_gen.", {"entity_id", "pdbx_gene_src_scientific_name"})) {
+        if (row[0] == "1") names.push_back(row[1]);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"'HOMO SAPIENS; EXPRESSION_SYSTEM: X'"})) << text;
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].source, s.entities[0].source) << text;
+    for (const PdbRecord& r : back.extra_pdb_records) EXPECT_NE(r.first, "SOURCE") << r.second;
+}
+
 /// FORMUL numbers a program chose, not the wwPDB numbering (EDO would be 2).
 constexpr const char* NUMBERED_FORMUL = "HET    EDO  A 101       4\n"
                                         "HETNAM     EDO 1,2-ETHANEDIOL\n"

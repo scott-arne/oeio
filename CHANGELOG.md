@@ -86,7 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     handled for `_struct_conn_type` ids that differ only in case, operator
     ids such as `1` and `01` (`_pdbx_struct_oper_list`, `_struct_ncs_oper`),
     and sheet range ids: both rows are written under one key, so one row's
-    unmodelled items can overwrite the other's.
+    unmodelled items can overwrite the other's. A COMPND or SOURCE value
+    holding `;` followed by a token name (`; EC: `), or a SYNONYM name ending
+    in `;`, cannot be delimited in PDB text: it survives while the family's
+    PDB records are unedited and splits once they are edited.
   - Known limits of PDB AUTHOR records: a comma inside one mmCIF author
     name cannot reach PDB, so `Smith, J., Jr.` is written in one fixed form,
     `J.JR.SMITH`, which reads back as `SMITH, J.JR.`; a run of more than 69

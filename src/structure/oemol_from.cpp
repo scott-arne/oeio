@@ -380,6 +380,75 @@ std::vector<std::string> atom_chains(const Structure& s, const std::string& id) 
     return out;
 }
 
+/// The records of \p records tagged \p tag (COMPND or SOURCE), as logical records.
+std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, const std::string& tag) {
+    std::vector<PdbRecord> family;
+    for (const PdbRecord& r : records) {
+        if (trim_tag(r.first) == tag) family.push_back(r);
+    }
+    return logical_pdb_records(family);
+}
+
+/// Gives \p s back the values its COMPND (\p is_compnd) or SOURCE family
+/// carries, as the Structure read from the MMCIF block had them
+/// (\p block_entities, \p block_extra_rows), after pass 2 parsed the family
+/// from PDB records equal to the ones that Structure renders.
+///
+/// PDB text has no escape for "; TOKEN: " inside a value, nor for a SYNONYM
+/// name ending in ';', so parsing an unedited family can split a value the
+/// block holds whole, or pass the family through verbatim. The values are
+/// exactly those read_compnd_source writes (tokens, CHAIN lists, the
+/// `_entity_name_com` rows), plus the polymer descriptions pass 2 cleared
+/// because MOLECULE carries them. \p s and \p block_entities hold the same
+/// entities in the same order.
+void restore_family(Structure& s, const std::vector<Entity>& block_entities,
+                    const std::vector<RawCategory>& block_extra_rows, bool is_compnd) {
+    for (std::size_t i = 0; i < s.entities.size(); ++i) {
+        Entity& e = s.entities[i];
+        const Entity& b = block_entities[i];
+        if (!is_compnd) {
+            e.source = b.source;
+            continue;
+        }
+        e.compnd = b.compnd;
+        if (!b.compnd.empty()) {
+            e.description = b.description;
+            e.strand_ids = b.strand_ids;
+        }
+    }
+    if (is_compnd) {
+        // Nothing else in pass 2 touches extra_rows, so the block's name
+        // categories go back where they were among the others.
+        const auto is_name_com = [](const RawCategory& raw) { return lower(raw.name) == "_entity_name_com"; };
+        s.extra_rows.erase(std::remove_if(s.extra_rows.begin(), s.extra_rows.end(), is_name_com), s.extra_rows.end());
+        for (std::size_t c = 0; c < block_extra_rows.size(); ++c) {
+            if (!is_name_com(block_extra_rows[c])) continue;
+            const std::size_t at = std::min(c, s.extra_rows.size());
+            s.extra_rows.insert(s.extra_rows.begin() + static_cast<std::ptrdiff_t>(at), block_extra_rows[c]);
+        }
+        // from_pdb_records decided this from the parsed family; the block's
+        // MOLECULE tokens now decide it.
+        s.meta.pdb_title_without_molecule =
+            !s.meta.title.empty() && !std::any_of(s.entities.begin(), s.entities.end(), [](const Entity& e) {
+                return std::any_of(e.compnd.begin(), e.compnd.end(), [](const SpecToken& t) {
+                    return t.first == "MOLECULE" && !t.second.empty();
+                });
+            });
+    }
+    // A family the codec could not reproduce passed through verbatim; with
+    // its values typed again the writer would emit it twice.
+    const std::string tag = is_compnd ? "COMPND" : "SOURCE";
+    std::vector<PdbRecord> records;
+    std::vector<int> positions;
+    for (std::size_t i = 0; i < s.extra_pdb_records.size(); ++i) {
+        if (trim_tag(s.extra_pdb_records[i].first) == tag) continue;
+        records.push_back(std::move(s.extra_pdb_records[i]));
+        if (i < s.extra_pdb_positions.size()) positions.push_back(s.extra_pdb_positions[i]);
+    }
+    s.extra_pdb_records = std::move(records);
+    s.extra_pdb_positions = std::move(positions);
+}
+
 // --- label ids --------------------------------------------------------------------------------
 
 /// gemmi's subchain naming: A..Z, then AA, BA, ..., ZA, AB, ... (first letter fastest).
@@ -1010,9 +1079,21 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     // say something the block does not, so an unedited mmCIF -> OEMol ->
     // mmCIF keeps the block's letter case, row ids and extra items.
     // Rederived label ids already imply it does not run.
+    std::vector<PdbRecord> block_records;
+    if (!rederived && !pairs.empty() && has_block) block_records = to_pdb_records(s);
     const bool pass2 = !rederived && !pairs.empty() &&
-                       (!has_block || logical_pdb_records(pairs) != logical_pdb_records(to_pdb_records(s)));
+                       (!has_block || logical_pdb_records(pairs) != logical_pdb_records(block_records));
     if (pass2) {
+        // An unedited COMPND or SOURCE family keeps the block's values
+        // (restore_family), decided against the Structure the block gave.
+        const bool keep_compnd = has_block && logical_family(pairs, "COMPND") == logical_family(block_records, "COMPND");
+        const bool keep_source = has_block && logical_family(pairs, "SOURCE") == logical_family(block_records, "SOURCE");
+        std::vector<Entity> block_entities;
+        std::vector<RawCategory> block_extra_rows;
+        if (keep_compnd || keep_source) {
+            block_entities = s.entities;
+            block_extra_rows = s.extra_rows;
+        }
         clear_mapped_families(s);
         // Without COMPND CHAIN lists, SEQRES finds its entity through the
         // chains whose atoms belong to it.
@@ -1020,6 +1101,12 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
             if (is_polymer_entity(e)) e.strand_ids = atom_chains(s, e.id);
         }
         from_pdb_records(pairs, s);
+        // Pairs that created entities edited the families that list them.
+        const bool same_entities = std::equal(s.entities.begin(), s.entities.end(), block_entities.begin(),
+                                              block_entities.end(),
+                                              [](const Entity& a, const Entity& b) { return a.id == b.id; });
+        if (keep_compnd && same_entities) restore_family(s, block_entities, block_extra_rows, true);
+        if (keep_source && same_entities) restore_family(s, block_entities, block_extra_rows, false);
     }
 
     if (stale) drop_derived_entity_records(s);
