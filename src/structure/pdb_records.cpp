@@ -447,6 +447,10 @@ void read_free_text(const std::vector<PdbRecord>& records, Structure& s) {
             m.classification = h.classification;
             m.deposition_date = h.date;
             m.id_code = h.id_code;
+            // As in the loose branch: a decoded idCode drops an entry id held
+            // from elsewhere (from_oemol keeps its MMCIF block's), which
+            // _entry.id would otherwise prefer.
+            if (!h.id_code.empty()) m.entry_id.clear();
         } else {
             decode_loose_header(join_line(headers.front()), m);
             m.header_verbatim = header_fingerprint(m);

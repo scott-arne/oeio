@@ -1091,6 +1091,25 @@ TEST(FromOEMol, LooseHeaderIdReplacesTheBlockEntryId) {
     EXPECT_EQ(headers, (std::vector<std::string>{header}));
 }
 
+/// An mmCIF-origin molecule (block with _entry.id 1ABC) whose HEADER pair is
+/// edited to idCode 2XYZ, in the form that re-renders as wwPDB's: the
+/// written _entry.id follows the edit, not the block.
+TEST(FromOEMol, RenderedHeaderIdReplacesTheBlockEntryId) {
+    OEChem::OEGraphMol mol;
+    add_atom(mol, "N", OEChem::OEElemNo::N, "GLY", 1, 0.0);
+    add_atom(mol, "CA", OEChem::OEElemNo::C, "GLY", 1, 1.458);
+    add_atom(mol, "C", OEChem::OEElemNo::C, "GLY", 1, 2.009);
+    add_atom(mol, "O", OEChem::OEElemNo::O, "GLY", 1, 3.0);
+    OEChem::OEAddPDBData(mol, "HEADER", "    TRANSFERASE                             20-AUG-07   2XYZ");
+    OEChem::OESetMMCIFData(mol, "data_1ABC\n_entry.id 1ABC\n");
+    const Structure s = from_oemol(mol);
+    EXPECT_TRUE(s.meta.header_verbatim.empty());
+    std::ostringstream written;
+    write_mmcif_block(s, written);
+    EXPECT_NE(written.str().find("_entry.id 2XYZ\n"), std::string::npos) << written.str();
+    EXPECT_EQ(written.str().find("_entry.id 1ABC"), std::string::npos) << written.str();
+}
+
 /// Median of five from_oemol runs on the PDB file named by OEIO_TIMING_PDB
 /// (spec 10.1 timing gate). Skipped when the variable is unset, so ctest
 /// stays independent of the download.

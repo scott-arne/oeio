@@ -1,9 +1,3 @@
-# 2026-12-03: Stale entry id after a re-rendered HEADER edit
-
-A HEADER that re-renders as a wwPDB HEADER (the `map_or_pass` branch) keeps the `_entry.id` held from the MMCIF block. Editing the idCode pair of an mmCIF-origin molecule therefore still writes the old `_entry.id`. The loose-HEADER branch no longer has this problem; the re-rendered branch is untested. This predates the backlog round.
-
-Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-03-mmcif-backlog-round.md (Task 1)
-
 # 2026-12-03: Branch-scheme pdb_* matching in auth-convention sources
 
 `regenerate_branch_scheme` matches every residue by its `pdb_*` values before it tries `auth_*`. A source that puts coordinate values in `auth_*` and label values in `pdb_*`, has a label asym equal to the author chain, and has author numbers offset from `num` can have one residue take another's row. An unedited rewrite then swaps rows. wwPDB entries are not affected.

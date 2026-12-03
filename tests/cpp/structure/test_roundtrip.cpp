@@ -2865,6 +2865,30 @@ TEST(Roundtrip, LooseHeaderIdReplacesStaleEntryId) {
     EXPECT_EQ(pdb_headers(kept_back), (std::vector<std::string>{bare}));
 }
 
+/// A HEADER that re-renders as wwPDB's (the mapped branch) follows the loose
+/// branch's id rule: its idCode replaces an entry id held from the MMCIF
+/// block, so an edited idCode reaches _entry.id. Without an idCode the held
+/// id stays.
+TEST(Roundtrip, RenderedHeaderIdReplacesStaleEntryId) {
+    Structure s;
+    s.meta.entry_id = "OLD1";
+    from_pdb_records({{"HEADER", "    TRANSFERASE                             20-AUG-07   1ABC"}}, s);
+    EXPECT_EQ(s.meta.id_code, "1ABC");
+    EXPECT_TRUE(s.meta.header_verbatim.empty());
+    EXPECT_TRUE(s.meta.entry_id.empty());
+    std::ostringstream written;
+    write_mmcif_block(s, written);
+    EXPECT_EQ(written.str().find("OLD1"), std::string::npos) << written.str();
+    Structure back;
+    read_metadata_text(written.str(), back);
+    EXPECT_EQ(back.meta.entry_id, "1ABC");
+
+    Structure kept;
+    kept.meta.entry_id = "OLD1";
+    from_pdb_records({{"HEADER", "    TRANSFERASE                             20-AUG-07"}}, kept);
+    EXPECT_EQ(kept.meta.entry_id, "OLD1");
+}
+
 /// An old 80-column HEADER (idCode and line number repeated in columns 73-80,
 /// as the 1981 1CRN entry had) writes its idCode alone to _entry.id, and the
 /// PDB view keeps the line verbatim through mmCIF.
