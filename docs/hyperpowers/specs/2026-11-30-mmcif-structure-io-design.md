@@ -738,15 +738,21 @@ Rules:
   auth N MAN 200). Each residue looks for an unused source row in three
   passes: one whose `pdb_*` name its author chain, component and number;
   else one whose `auth_*` do; else, only for a subchain renumbered as a
-  whole, a row of its subchain and component. That last pass applies when
-  none of the subchain's residues or source rows matched by name and its
-  residues in atom order have its rows' components in source order; the
-  residues and rows then pair in order. Subchain and component alone cannot
-  tell a renumbered residue from a deleted residue replaced by another of
-  the same component, so in any other case a residue found by neither name
-  gets a new row, and a residue never takes another residue's `auth_*`. A
-  matched row keeps every value the model does not hold, and the residue
-  sets its subchain, entity and component.
+  whole, a row of its subchain and component. The two name passes run in
+  the order section 10.2 gives (the convention that names more residues
+  first, then the one whose matching keeps more rows in source order,
+  `pdb_*` on a full tie), so a source that keeps the coordinates in
+  `auth_*` is not matched through label-style `pdb_*`. The component pass
+  applies when none of the subchain's residues or source rows matched by
+  name and its residues in atom order have its rows' components in source
+  order; the residues and rows then pair in order. Subchain and component
+  alone cannot tell a renumbered residue from a deleted residue replaced by
+  another of the same component, so in a subchain where some residue or
+  row matched by name, a residue found by neither name gets a new row and
+  never takes another residue's `auth_*`. A partially renumbered residue is
+  such a residue: it gets a fresh row whose `auth_*` are its new author
+  values (Decisions). A matched row keeps every value the model does not
+  hold, and the residue sets its subchain, entity and component.
   - A row matched by `pdb_*` keeps its `auth_*`, the depositor's.
   - A row matched by `auth_*` takes the residue's author values in
     `auth_*` (the values it matched on) and keeps its `pdb_*`.
@@ -761,6 +767,11 @@ Rules:
     `num` included; an edited one numbers its rows' `num` 1..n in atom
     order.
   - Rows of deleted residues go, and so does a category left without rows.
+  - Known limit: a subchain read as renumbered as a whole pairs its
+    residues and rows in order by component, so a glycan deleted and
+    re-added with the same components in order, or a renumber combined
+    with a same-component swap, can put a depositor's `auth_*` on the wrong
+    residue; `pdb_*` stay correct.
 - **Value quoting (CIF 1.1):**
   - empty string -> `''`; the unknown and inapplicable markers are written
     as bare `?` and `.` only when the model value is unset (a raw value
@@ -1154,10 +1165,12 @@ user stays until the user answers it.
     residue added, deleted, renumbered or moved). An unedited subchain keeps
     its source rows exactly, duplicate or gapped `num` values included. An
     edited subchain's rows follow its residues in atom order with `num`
-    renumbered 1..n. Rows are matched by `pdb_*` first, then `auth_*`, then
+    renumbered 1..n. Rows are matched by name (`pdb_*` and `auth_*`, in
+    the order section 10.2 gives), then by
     subchain and component, the last only for a subchain renumbered as a
     whole (no residue or row of it matched by name, the same components in
-    the same order), so a residue deleted and another added never shares a
+    the same order), so, outside a subchain renumbered as a whole, a
+    residue deleted and another added never share a
     row; a matched source row keeps every other value it
     holds, except as section 7.2 lists: a row matched by `pdb_*` keeps the
     depositor's `auth_*`, and a row matched by subchain and component (a
@@ -1190,9 +1203,13 @@ author's home-directory paths in the same stage.
   `_entity_name_com` rows, the other COMPND tokens and the entities' chain
   lists), whatever else pass 2 changes. SOURCE follows the same rule with
   its own values. An edited family is parsed as before; a value it cannot
-  delimit then splits, which is a CHANGELOG known limit. Tests: an entity
-  whose description holds `; EC: 1.1.1.1` and one whose last name ends in
-  `;` survive a from_oemol call in which an edited TITLE pair forces pass 2.
+  delimit then splits, which is a CHANGELOG known limit. Tests, each in a
+  from_oemol call where an added pair of another family forces pass 2: an
+  entity whose description holds `; EC: 1.1.1.1`, whose first name holds
+  `; EC: 2.2.2.2` and whose last name ends in `;` keeps all three; an
+  entity whose SOURCE-mapped value (an `_entity_src_gen` or
+  `_entity_src_nat` item the reader maps to a SOURCE token) holds
+  `; EXPRESSION_SYSTEM: X` keeps it.
 - **HEADER id after an edit.** The re-rendered HEADER branch of
   `read_free_text` applies the loose branch's id rule: a decoded
   4-character idCode clears `Metadata::entry_id`, so an edited idCode pair
@@ -1200,18 +1217,26 @@ author's home-directory paths in the same stage.
   idCode leaves the held entry id alone. Test: an mmCIF-origin molecule
   whose HEADER pair is edited to another idCode writes that id as
   `_entry.id`.
-- **Branch-scheme matching order.** `regenerate_branch_scheme` counts, over
-  all residues of branched entities and before any row is taken, the
-  residues some source row names by `pdb_*` and the residues some row names
-  by `auth_*`. The convention that names more residues runs first; a tie
-  keeps `pdb_*` first, so wwPDB data (whose `pdb_*` hold the coordinates'
-  author values) matches as before. A source written in the other
-  convention (`auth_*` hold the coordinates, `pdb_*` hold label values)
-  therefore matches by `auth_*` first, and an unedited rewrite keeps its
-  rows exactly. Test: such a source, with a label asym equal to the author
+- **Branch-scheme matching order.** Before any row is taken,
+  `regenerate_branch_scheme` scores each name convention by running its
+  name pass alone (the greedy pass the writer has, over all residues of
+  branched entities, in atom order) on scratch state. A score is two
+  numbers: the residues matched, and the residues matched in order, a
+  residue being in order when its row is the k-th source row of its
+  subchain and the residue is the k-th residue of that subchain in atom
+  order. The convention with more residues matched runs first; equal
+  counts go to the one with more residues in order; a full tie keeps
+  `pdb_*` first, so wwPDB data (whose `pdb_*` hold the coordinates' author
+  values) matches as before. A source written in the other convention
+  (`auth_*` hold the coordinates, `pdb_*` hold label values) therefore
+  matches by `auth_*` first, and an unedited rewrite keeps its rows
+  exactly. Tests: (a) such a source, with a label asym equal to the author
   chain and author numbers offset from `num` so that a `pdb_*` triple of
   one row equals another residue's author values, rewrites unedited with
-  identical rows.
+  identical rows; (b) such a source whose same-component residues have
+  author numbers that permute their `num` values, so both conventions
+  match every residue and only the in-order count tells them apart,
+  rewrites unedited with identical rows.
 - **LINK partner elements across models.** The writer's
   `_oeio_conn_element` check and the reader's partner lookup use one shared
   index of partner-atom elements, declared in `mmcif_carriers.h`: residue
@@ -1222,19 +1247,20 @@ author's home-directory paths in the same stage.
   each partner. Test: a two-model structure whose LINK partner atom exists
   only in the second model, with an element the name rules would not
   derive, round-trips the element through mmCIF.
-- **Branch-scheme wording and partial renumbering.** Section 7.2, section
-  10.1 and CHANGELOG.md say a residue never takes another residue's
-  `auth_*`. That holds only for subchains not read as renumbered as a
-  whole; the wording is scoped to them, and the remaining case (a glycan
-  deleted and re-added with the same components in order, or a renumber
-  combined with a same-component swap, where depositor `auth_*` can land
-  on the wrong residue while `pdb_*` stay correct) is a known limit in
-  section 7.2 and CHANGELOG.md. A partial renumber writes fresh rows for
-  the renumbered residues, replacing their depositor `auth_*` with the new
-  author values (Decisions); section 7.2 says so, and a test on the 1A14
-  fixture pins it: renumbering one residue of a glycan subchain writes that
-  residue's new author values in both `pdb_*` and `auth_*`, while the
-  subchain's other residues keep their depositor `auth_*`.
+- **Branch-scheme wording and partial renumbering.** CHANGELOG.md and the
+  writer's comment say a residue never takes another residue's `auth_*`.
+  That holds only for subchains not read as renumbered as a whole; the
+  wording is scoped to them, as sections 7.2 and 10.1 now are, and the
+  remaining case (a glycan deleted and re-added with the same components
+  in order, or a renumber combined with a same-component swap, where
+  depositor `auth_*` can land on the wrong residue while `pdb_*` stay
+  correct) is a known limit in section 7.2 and CHANGELOG.md. A partial
+  renumber writes fresh rows for the renumbered residues, replacing their
+  depositor `auth_*` with the new author values (Decisions; section 7.2),
+  and a test on the 1A14 fixture pins it: renumbering one residue of a
+  glycan subchain writes that residue's new author values in both `pdb_*`
+  and `auth_*`, while the subchain's other residues keep their depositor
+  `auth_*`.
 - **Repository-relative paths in the planning documents.** No tracked file
   holds the author's home-directory path. A path inside this repository
   becomes repository-relative. A path outside it cannot, so it becomes a
