@@ -392,18 +392,21 @@ void patch_categories(const Structure& s, std::vector<RawCategory>& cats, std::v
 /// by name, and its residues in atom order have its rows' components in
 /// source order, so they pair in order. Otherwise a residue found by neither
 /// name is new, never heir to a deleted residue's row and its depositor
-/// auth_* (a renumbered subchain pairs by component, above). The residue then sets the subchain, entity and component. A row
-/// found by pdb_* keeps its auth_*, the depositor's. A row found by
-/// component names none of the residue's values, so the residue sets its
-/// pdb_*; it keeps its auth_* only when the source held them apart from
-/// pdb_* (a remediated row), and otherwise the residue sets them too, so
+/// auth_* (a renumbered subchain pairs by component, above). A residue
+/// renumbered to a number another row names takes that row by name, so two
+/// residues of one component that trade numbers keep each other's auth_*
+/// (spec 7.2, known limit). The residue then sets the subchain, entity and
+/// component. A row found by pdb_* keeps its auth_*, the depositor's. A row
+/// found by component names none of the residue's values, so the residue
+/// sets its pdb_*; it keeps its auth_* only when the source held them apart
+/// from pdb_* (a remediated row), and otherwise the residue sets them too, so
 /// equal pdb_* and auth_* stay equal. Any other row takes the residue's
 /// values in auth_*. A subchain whose residues are its source rows one to
-/// one in order, each found by name,
-/// keeps those rows exactly, num included (spec 10.1); any other subchain
-/// numbers its rows 1..n. A residue without a row gets wwPDB's values: its
-/// author chain, component and number in both pdb_* and auth_*, hetero `n`.
-/// Rows of deleted residues go, and so does a category left without rows.
+/// one in order, each found by name, keeps those rows exactly, num included
+/// (spec 10.1); any other subchain numbers its rows 1..n. A residue without
+/// a row gets wwPDB's values: its author chain, component and number in both
+/// pdb_* and auth_*, hetero `n`. Rows of deleted residues go, and so does a
+/// category left without rows.
 void regenerate_branch_scheme(const Structure& s, std::vector<RawCategory>& cats,
                               std::vector<RawCategory>& created) {
     if (s.models.empty()) return;

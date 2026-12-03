@@ -152,13 +152,16 @@
 - **A partially renumbered glycan gets fresh scheme rows.** Added in the
   second backlog round (section 10.2). When only some residues of a glycan
   subchain are renumbered, or residues are also added, removed or
-  reordered, the renumbered residues get new `_pdbx_branch_scheme` rows
-  whose `auth_*` are their new author values; the depositor's numbers for
-  them are not kept. `pdb_*` stay correct either way. Rejected: pairing
-  unnamed residues with leftover rows by component, which the scheme data
-  cannot tell from a deleted residue replaced by a new one of the same
-  component, so a new residue would inherit a deleted one's depositor
-  numbers.
+  reordered, a renumbered residue whose new number no source row names (in
+  `pdb_*` or `auth_*`) gets a new `_pdbx_branch_scheme` row whose `auth_*`
+  are its new author values; the depositor's numbers for it are not kept. A
+  residue renumbered to a number another source row names takes that row,
+  so two residues of one component that trade numbers each keep the other's
+  depositor `auth_*` (a known limit, section 7.2). `pdb_*` stay correct
+  either way. Rejected: pairing unnamed residues with leftover rows by
+  component, which the scheme data cannot tell from a deleted residue
+  replaced by a new one of the same component, so a new residue would
+  inherit a deleted one's depositor numbers.
 - **An unedited COMPND or SOURCE family keeps the block's values on pass
   2.** Added in the second backlog round (section 10.2). PDB text has no
   escape for `; TOKEN:` inside a value, so re-parsing an unedited family can
@@ -749,10 +752,12 @@ Rules:
   alone cannot tell a renumbered residue from a deleted residue replaced by
   another of the same component, so in a subchain where some residue or
   row matched by name, a residue found by neither name gets a new row and
-  never takes another residue's `auth_*`. A partially renumbered residue is
-  such a residue: it gets a fresh row whose `auth_*` are its new author
-  values (Decisions). A matched row keeps every value the model does not
-  hold, and the residue sets its subchain, entity and component.
+  never takes another residue's `auth_*`. A residue renumbered, while the
+  rest of its subchain is not, to a number no source row names (by `pdb_*`
+  or `auth_*`) is such a residue: it gets a fresh row whose `auth_*` are
+  its new author values (Decisions). A matched row keeps every value the
+  model does not hold, and the residue sets its subchain, entity and
+  component.
   - A row matched by `pdb_*` keeps its `auth_*`, the depositor's.
   - A row matched by `auth_*` takes the residue's author values in
     `auth_*` (the values it matched on) and keeps its `pdb_*`.
@@ -771,7 +776,9 @@ Rules:
     residues and rows in order by component, so a glycan deleted and
     re-added with the same components in order, or a renumber combined
     with a same-component swap, can put a depositor's `auth_*` on the wrong
-    residue; `pdb_*` stay correct.
+    residue; so can two residues of one component that trade numbers while
+    the rest of their subchain keeps its own, since each matches the other's
+    row by name. `pdb_*` stay correct.
 - **Value quoting (CIF 1.1):**
   - empty string -> `''`; the unknown and inapplicable markers are written
     as bare `?` and `.` only when the model value is unset (a raw value
@@ -1255,12 +1262,15 @@ author's home-directory paths in the same stage.
   in order, or a renumber combined with a same-component swap, where
   depositor `auth_*` can land on the wrong residue while `pdb_*` stay
   correct) is a known limit in section 7.2 and CHANGELOG.md. A partial
-  renumber writes fresh rows for the renumbered residues, replacing their
-  depositor `auth_*` with the new author values (Decisions; section 7.2),
-  and a test on the 1A14 fixture pins it: renumbering one residue of a
-  glycan subchain writes that residue's new author values in both `pdb_*`
-  and `auth_*`, while the subchain's other residues keep their depositor
-  `auth_*`.
+  renumber writes fresh rows for the renumbered residues whose new numbers
+  no source row names (by `pdb_*` or `auth_*`), replacing their depositor
+  `auth_*` with the new author values (Decisions; section 7.2), and a test
+  on the 1A14 fixture pins it: renumbering one residue of a glycan subchain
+  writes that residue's new author values in both `pdb_*` and `auth_*`,
+  while the subchain's other residues keep their depositor `auth_*`. Two
+  residues of one component that trade numbers each match the other's row
+  by `pdb_*` and keep its depositor `auth_*`, a known limit in section 7.2
+  and CHANGELOG.md that a synthetic-glycan test pins.
 - **Repository-relative paths in the planning documents.** No tracked file
   holds the author's home-directory path. A path inside this repository
   becomes repository-relative. A path outside it cannot, so it becomes a

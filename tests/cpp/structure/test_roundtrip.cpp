@@ -2443,12 +2443,13 @@ TEST(Roundtrip, RenumberedGlycanRowKeepsEqualPdbAndAuth) {
 /// Components of the auth_convention_glycan residues, in order.
 constexpr const char* AUTH_CONVENTION_COMPONENTS[] = {"NAG", "NAG", "BMA", "MAN", "MAN", "MAN"};
 
-/// An mmCIF block whose only chain is a glycan in the convention some
-/// non-wwPDB writers use: label asym B on author chain B, `_atom_site` author
-/// numbers \p author (one per residue, in order), and a branch scheme whose
-/// auth_* hold those author values while pdb_* hold label values (chain B,
-/// the component, num). Residues are NAG NAG BMA MAN MAN MAN, one C1 atom each.
-std::string auth_convention_glycan(const std::vector<int>& author) {
+/// An mmCIF block whose only chain is a glycan, label asym B on author chain
+/// B, with `_atom_site` author numbers \p author (one per residue, in order)
+/// and a branch scheme whose pdb_* hold label values (chain B, the component,
+/// num) and whose auth_* hold chain \p scheme_auth_chain, the component and
+/// \p scheme_auth. Residues are NAG NAG BMA MAN MAN MAN, one C1 atom each.
+std::string branch_scheme_glycan(const std::vector<int>& author, const std::string& scheme_auth_chain,
+                                 const std::vector<int>& scheme_auth) {
     std::ostringstream text;
     text << "data_t\n#\n"
             "_entity.id 1\n_entity.type branched\n#\n"
@@ -2461,8 +2462,8 @@ std::string auth_convention_glycan(const std::vector<int>& author) {
     }
     for (std::size_t k = 0; k < author.size(); ++k) {
         const std::string comp = AUTH_CONVENTION_COMPONENTS[k];
-        text << "B 1 " << comp << " " << k + 1 << " B " << comp << " " << k + 1 << " B " << comp << " " << author[k]
-             << " n\n";
+        text << "B 1 " << comp << " " << k + 1 << " B " << comp << " " << k + 1 << " " << scheme_auth_chain << " "
+             << comp << " " << scheme_auth.at(k) << " n\n";
     }
     text << "#\nloop_\n";
     for (const char* item : {"group_PDB", "id", "type_symbol", "label_atom_id", "label_alt_id", "label_comp_id",
@@ -2478,6 +2479,13 @@ std::string auth_convention_glycan(const std::vector<int>& author) {
     }
     text << "#\n";
     return text.str();
+}
+
+/// branch_scheme_glycan in the convention some non-wwPDB writers use: the
+/// scheme's auth_* hold the `_atom_site` author values (chain B, \p author)
+/// while pdb_* hold label values.
+std::string auth_convention_glycan(const std::vector<int>& author) {
+    return branch_scheme_glycan(author, "B", author);
 }
 
 /// "chain component number" of \p row's pdb_* (\p prefix "pdb") or auth_*
@@ -2556,6 +2564,44 @@ TEST(Roundtrip, BranchSchemeAuthConventionPermutedNumbersKeepRows) {
     std::ostringstream out;
     write_mmcif_block(MmcifDocument(text, "t").read_block(0), out);
     EXPECT_EQ(row_maps(MmcifDocument(out.str(), "w").raw_categories(0), "_pdbx_branch_scheme"), source);
+}
+
+/// Known limit (spec 7.2): in a wwPDB-convention glycan, whose pdb_* hold the
+/// `_atom_site` author values and whose auth_* hold distinct depositor
+/// numbers (N MAN 204, N MAN 205), MAN 4 and MAN 5 trade numbers while the
+/// rest keep theirs. Each then matches the other's row by pdb_*, so each row
+/// keeps the depositor auth_* of the row it matched, not its own residue's:
+/// the residue now numbered 5 gets N MAN 205. Nothing gets a fresh row.
+TEST(Roundtrip, BranchSchemeSwappedSameComponentNumbersKeepMatchedRowsAuth) {
+    const std::string text = branch_scheme_glycan({1, 2, 3, 4, 5, 6}, "N", {201, 202, 203, 204, 205, 206});
+    const auto source = row_maps(MmcifDocument(text, "s").raw_categories(0), "_pdbx_branch_scheme");
+    ASSERT_EQ(source.size(), 6u);
+    Structure s = MmcifDocument(text, "t").read_block(0);
+    ASSERT_EQ(s.models.at(0).chains.size(), 1u);
+    std::vector<Residue>& residues = s.models[0].chains[0].residues;
+    ASSERT_EQ(residues.size(), 6u);
+    ASSERT_EQ(residues[3].name, "MAN");
+    ASSERT_EQ(residues[4].name, "MAN");
+    ASSERT_EQ(residues[3].seq_num, 4);
+    ASSERT_EQ(residues[4].seq_num, 5);
+    std::swap(residues[3].seq_num, residues[4].seq_num);
+    std::ostringstream out;
+    write_mmcif_block(s, out);
+    const auto rows = row_maps(MmcifDocument(out.str(), "w").raw_categories(0), "_pdbx_branch_scheme");
+    ASSERT_EQ(rows.size(), 6u);
+    // Rows follow the atoms: the residue at atom position 3 (now MAN 5) has
+    // source row 4, and the one at position 4 (now MAN 4) has source row 3,
+    // each renumbered num as the edited subchain's rows are.
+    const std::size_t matched[] = {0, 1, 2, 4, 3, 5};
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        std::map<std::string, std::string> expected = source[matched[i]];
+        expected["num"] = std::to_string(i + 1);
+        EXPECT_EQ(rows[i], expected) << i;
+    }
+    EXPECT_EQ(scheme_triple(rows[3], "pdb"), "B MAN 5");
+    EXPECT_EQ(scheme_triple(rows[3], "auth"), "N MAN 205");
+    EXPECT_EQ(scheme_triple(rows[4], "pdb"), "B MAN 4");
+    EXPECT_EQ(scheme_triple(rows[4], "auth"), "N MAN 204");
 }
 
 /// 1A14's glycan (subchain D, on ASN 200 of chain N) is a remediated entry:
