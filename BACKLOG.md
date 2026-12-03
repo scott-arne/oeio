@@ -1,9 +1,3 @@
-# 2026-12-03: Branch-scheme pdb_* matching in auth-convention sources
-
-`regenerate_branch_scheme` matches every residue by its `pdb_*` values before it tries `auth_*`. A source that puts coordinate values in `auth_*` and label values in `pdb_*`, has a label asym equal to the author chain, and has author numbers offset from `num` can have one residue take another's row. An unedited rewrite then swaps rows. wwPDB entries are not affected.
-
-Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-03-mmcif-backlog-round.md (Task 5)
-
 # 2026-12-03: LINK partner element for atoms only a later model has
 
 The writer's lookup for the `_oeio_conn_element` partner element differs from the reader's ModelIndex for atoms that exist only in a later model, so the element of such a partner may not round-trip. Untested.

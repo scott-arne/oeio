@@ -384,7 +384,10 @@ void patch_categories(const Structure& s, std::vector<RawCategory>& cats, std::v
 /// numbering, which a remediated entry keeps apart (1A14: pdb A MAN 4, auth
 /// N MAN 200). The category passes through raw, so a row still describing
 /// one of the residues keeps every value the model does not hold: the row
-/// whose pdb_* or auth_* name the residue. Rows are found by component only
+/// whose pdb_* or auth_* name the residue. The convention that names more
+/// residues is tried first, then the one keeping more rows in source order,
+/// pdb_* on a full tie, so a source that keeps the coordinates in auth_* is
+/// not matched through its label-style pdb_*. Rows are found by component only
 /// for a subchain renumbered as a whole: none of its residues or rows match
 /// by name, and its residues in atom order have its rows' components in
 /// source order, so they pair in order. Otherwise a residue found by neither
@@ -456,13 +459,43 @@ void regenerate_branch_scheme(const Structure& s, std::vector<RawCategory>& cats
                    value(*raw, row, mon) == r.name;
         };
     };
-    pass(Found::BY_PDB, names("pdb_asym_id", "pdb_mon_id", "pdb_seq_num"));
-    pass(Found::BY_AUTH, names("auth_asym_id", "auth_mon_id", "auth_seq_num"));
+    const auto by_pdb = names("pdb_asym_id", "pdb_mon_id", "pdb_seq_num");
+    const auto by_auth = names("auth_asym_id", "auth_mon_id", "auth_seq_num");
 
     std::map<std::string, std::vector<std::size_t>> source_order;
     for (std::size_t row = 0; row < source_rows; ++row) {
         source_order[value(*raw, raw->rows[row], "asym_id")].push_back(row);
     }
+    // spec 10.2: a convention's score is its name pass run alone, then undone:
+    // (residues matched, residues whose row is the k-th source row of their
+    // subchain while they are its k-th residue in atom order).
+    const auto score = [&](Found how, auto&& same) {
+        pass(how, same);
+        std::pair<std::size_t, std::size_t> matched{0, 0};
+        std::map<std::string, std::size_t> seen;
+        for (std::size_t i = 0; i < residues.size(); ++i) {
+            const std::string& asym = residues[i].second->label_asym_id;
+            const std::size_t k = seen[asym]++;
+            if (!match[i]) continue;
+            ++matched.first;
+            const auto rows = source_order.find(asym);
+            if (rows != source_order.end() && k < rows->second.size() && rows->second[k] == *match[i]) {
+                ++matched.second;
+            }
+        }
+        used.assign(source_rows, false);
+        match.assign(residues.size(), std::nullopt);
+        found.assign(residues.size(), Found::NONE);
+        return matched;
+    };
+    if (score(Found::BY_AUTH, by_auth) > score(Found::BY_PDB, by_pdb)) {
+        pass(Found::BY_AUTH, by_auth);
+        pass(Found::BY_PDB, by_pdb);
+    } else {
+        pass(Found::BY_PDB, by_pdb);
+        pass(Found::BY_AUTH, by_auth);
+    }
+
     // Rows found by component. A row's subchain and component alone cannot
     // tell a renumbered residue from a deleted one replaced by another of the
     // same component, and taking the row would hand the new residue the
