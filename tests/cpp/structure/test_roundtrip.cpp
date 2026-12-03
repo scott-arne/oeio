@@ -864,6 +864,107 @@ TEST(Roundtrip, UneditedPassthroughCompndKeepsDescriptionAndStrandIds) {
     EXPECT_EQ(record_lines(back, "COMPND"), compnd) << text;
 }
 
+/// A passthrough-only COMPND block whose sequenced polymer entity 1 has the
+/// strand ids \p strands (atoms on chain A only), so the PDB view has one
+/// SEQRES block per strand.
+std::string passthrough_compnd_with_seqres(const std::string& strands) {
+    return std::string(R"(data_t
+_entity.id 1
+_entity.type polymer
+_entity.pdbx_description 'TEST PROTEIN'
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id )") + strands + R"(
+_entity_poly_seq.entity_id 1
+_entity_poly_seq.num 1
+_entity_poly_seq.mon_id GLY
+_oeio_structure.compnd_absent yes
+loop_
+_oeio_pdb_record.ordinal
+_oeio_pdb_record.tag
+_oeio_pdb_record.value
+1 COMPND '    LYSOZYME FROM AN OLDER PROGRAM'
+)" + oeio::test::MINIMAL_ATOMS;
+}
+
+/// The COMPND family carries no strand ids for a tokenless entity, so it
+/// being unedited says nothing about them: a polymer whose atoms and SEQRES
+/// the caller moved from chain A to chain B is written on chain B alone, not
+/// with the block's chain A as well.
+TEST(Roundtrip, PassthroughCompndPolymerMovedToAnotherChainKeepsOnlyTheNewChain) {
+    const Structure s = MmcifDocument(passthrough_compnd_with_seqres("A"), "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    ASSERT_TRUE(s.entities[0].compnd.empty());
+    ASSERT_EQ(s.entities[0].strand_ids, (std::vector<std::string>{"A"}));
+    ASSERT_EQ(record_lines(s, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    1  GLY"}));
+
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
+        if (std::string(r.GetName()) != "GLY") continue;
+        r.SetChainID('B');
+        OEChem::OEAtomSetResidue(atom, r);
+    }
+    std::vector<std::pair<std::string, std::string>> pairs;
+    bool moved = false;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        std::string value = p->GetValue();
+        if (std::string(p->GetTag()) == "SEQRES" && value.compare(0, 6, "   1 A") == 0) {
+            value[5] = 'B';
+            moved = true;
+        }
+        pairs.emplace_back(p->GetTag(), value);
+    }
+    ASSERT_TRUE(moved);
+    OEChem::OEClearPDBData(mol);
+    for (const auto& [tag, value] : pairs) OEChem::OEAddPDBData(mol, tag, value);
+
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (std::vector<std::string>{"B"})) << text;
+    EXPECT_EQ(record_lines(back, "SEQRES"), (std::vector<std::string>{"SEQRES   1 B    1  GLY"})) << text;
+    // The unedited family still renders as before, description included.
+    EXPECT_EQ(back.entities[0].description, "TEST PROTEIN") << text;
+    EXPECT_EQ(record_lines(back, "COMPND"), record_lines(s, "COMPND")) << text;
+}
+
+/// SEQRES names every chain of a sequenced entity, so a chain the caller
+/// dropped from SEQRES stays dropped, though the block listed it and the
+/// passthrough-only COMPND is unedited.
+TEST(Roundtrip, PassthroughCompndDroppedSeqresChainStaysDropped) {
+    const Structure s = MmcifDocument(passthrough_compnd_with_seqres("A,C"), "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    ASSERT_TRUE(s.entities[0].compnd.empty());
+    ASSERT_EQ(s.entities[0].strand_ids, (std::vector<std::string>{"A", "C"}));
+    ASSERT_EQ(record_lines(s, "SEQRES"),
+              (std::vector<std::string>{"SEQRES   1 A    1  GLY", "SEQRES   1 C    1  GLY"}));
+
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    bool dropped = false;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        const std::string value = p->GetValue();
+        if (std::string(p->GetTag()) == "SEQRES" && value.compare(0, 6, "   1 C") == 0) {
+            dropped = true;
+            continue;
+        }
+        pairs.emplace_back(p->GetTag(), value);
+    }
+    ASSERT_TRUE(dropped);
+    OEChem::OEClearPDBData(mol);
+    for (const auto& [tag, value] : pairs) OEChem::OEAddPDBData(mol, tag, value);
+
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (std::vector<std::string>{"A"})) << text;
+    EXPECT_EQ(record_lines(back, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    1  GLY"})) << text;
+    EXPECT_EQ(back.entities[0].description, "TEST PROTEIN") << text;
+}
+
 /// A family the block holds partly typed and partly as passthrough records
 /// keeps both through the pairs pass while unedited.
 TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {

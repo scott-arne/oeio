@@ -417,11 +417,23 @@ void restore_family(Structure& s, const Structure& block, bool is_compnd) {
             continue;
         }
         // Pass 2 cleared the description and strand ids whether or not the
-        // family carried them; a passthrough-only family (no tokens) renders
-        // nothing from them, so they come back with the tokens either way.
+        // family carried them. The description comes back either way: a
+        // passthrough-only family (no tokens) renders nothing from it. Strand
+        // ids are another matter without tokens, since then no CHAIN list
+        // vouches for them: pass 2 took them from the chains holding the
+        // entity's atoms and, for a sequenced entity, the SEQRES blocks that
+        // matched those chains exactly. The block's come back only while
+        // they still name every such chain and, when SEQRES named them all,
+        // no other; otherwise the caller moved or dropped a chain, and the
+        // block's list would write it back.
         e.compnd = b.compnd;
         e.description = b.description;
-        e.strand_ids = b.strand_ids;
+        const auto named = [&b](const std::string& chain) {
+            return std::find(b.strand_ids.begin(), b.strand_ids.end(), chain) != b.strand_ids.end();
+        };
+        const bool agrees = std::all_of(e.strand_ids.begin(), e.strand_ids.end(), named) &&
+                            (e.sequence.empty() || e.strand_ids.size() == b.strand_ids.size());
+        if (!b.compnd.empty() || agrees) e.strand_ids = b.strand_ids;
     }
     if (is_compnd) {
         // Nothing else in pass 2 touches extra_rows, so the block's name
