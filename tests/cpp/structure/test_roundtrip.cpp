@@ -777,6 +777,64 @@ _entity_src_gen.pdbx_gene_src_scientific_name 'HOMO SAPIENS; EXPRESSION_SYSTEM: 
     for (const PdbRecord& r : back.extra_pdb_records) EXPECT_NE(r.first, "SOURCE") << r.second;
 }
 
+/// Passthrough records of \p s with \p tag.
+std::vector<PdbRecord> passthrough_records(const Structure& s, const std::string& tag) {
+    std::vector<PdbRecord> out;
+    for (const PdbRecord& r : s.extra_pdb_records) {
+        if (r.first.substr(0, r.first.find_last_not_of(' ') + 1) == tag) out.push_back(r);
+    }
+    return out;
+}
+
+/// COMPND and SOURCE as free text, which the codec cannot decode.
+constexpr const char* FREE_TEXT_COMPND_SOURCE = R"(HEADER    TEST STRUCTURE                          01-JAN-20   9ZZZ
+COMPND    LYSOZYME FROM AN OLDER PROGRAM
+SOURCE    HEN EGG WHITE
+ATOM      1  N   GLY A   1       0.000   0.000   0.000  1.00 10.00           N
+ATOM      2  CA  GLY A   1       1.458   0.000   0.000  1.00 10.00           C
+ATOM      3  C   GLY A   1       2.009   1.420   0.000  1.00 10.00           C
+ATOM      4  O   GLY A   1       1.251   2.390   0.000  1.00 10.00           O
+TER       5      GLY A   1
+END
+)";
+
+/// A family the block holds as passthrough records is unedited too: the
+/// pairs pass keeps its records.
+TEST(Roundtrip, UneditedPassthroughFamiliesSurviveThePairsPass) {
+    const Structure s = structure_via_mmcif("free_text_families.pdb", FREE_TEXT_COMPND_SOURCE);
+    for (const std::string tag : {"COMPND", "SOURCE"}) ASSERT_EQ(passthrough_records(s, tag).size(), 1u) << tag;
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    for (const std::string tag : {"COMPND", "SOURCE"}) {
+        EXPECT_EQ(passthrough_records(back, tag), passthrough_records(s, tag)) << text;
+        EXPECT_EQ(record_lines(back, tag), record_lines(s, tag)) << text;
+    }
+}
+
+/// A family the block holds partly typed and partly as passthrough records
+/// keeps both through the pairs pass while unedited.
+TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {
+    Structure s = MmcifDocument(two_name_rows("'SECOND NAME'"), "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    ASSERT_TRUE(s.extra_pdb_records.empty());
+    s.entities[0].source = {{"ORGANISM_SCIENTIFIC", "HOMO SAPIENS"}};
+    s.extra_pdb_records = {{"COMPND", "   5 A NOTE FROM ANOTHER PROGRAM"}, {"SOURCE", "   3 ANOTHER NOTE"}};
+    const std::vector<std::string> compnd = record_lines(s, "COMPND");
+    const std::vector<std::string> source = record_lines(s, "SOURCE");
+    ASSERT_EQ(compnd.back(), "COMPND   5 A NOTE FROM ANOTHER PROGRAM");
+    ASSERT_EQ(source.back(), "SOURCE   3 ANOTHER NOTE");
+
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].description, "TEST PROTEIN") << text;
+    EXPECT_EQ(back.entities[0].compnd, s.entities[0].compnd) << text;
+    EXPECT_EQ(back.entities[0].source, s.entities[0].source) << text;
+    EXPECT_EQ(written_name_rows(text), (std::vector<std::string>{"'FIRST NAME'", "'SECOND NAME'"})) << text;
+    EXPECT_EQ(record_lines(back, "COMPND"), compnd) << text;
+    EXPECT_EQ(record_lines(back, "SOURCE"), source) << text;
+}
+
 /// FORMUL numbers a program chose, not the wwPDB numbering (EDO would be 2).
 constexpr const char* NUMBERED_FORMUL = "HET    EDO  A 101       4\n"
                                         "HETNAM     EDO 1,2-ETHANEDIOL\n"

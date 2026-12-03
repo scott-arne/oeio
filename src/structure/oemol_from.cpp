@@ -390,22 +390,21 @@ std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, c
 }
 
 /// Gives \p s back the values its COMPND (\p is_compnd) or SOURCE family
-/// carries, as the Structure read from the MMCIF block had them
-/// (\p block_entities, \p block_extra_rows), after pass 2 parsed the family
-/// from PDB records equal to the ones that Structure renders.
+/// carries, as the Structure read from the MMCIF block had them (\p block:
+/// its entities, extra_rows and passthrough records), after pass 2 parsed
+/// the family from PDB records equal to the ones that Structure renders.
 ///
 /// PDB text has no escape for "; TOKEN: " inside a value, nor for a SYNONYM
 /// name ending in ';', so parsing an unedited family can split a value the
 /// block holds whole, or pass the family through verbatim. The values are
 /// exactly those read_compnd_source writes (tokens, CHAIN lists, the
 /// `_entity_name_com` rows), plus the polymer descriptions pass 2 cleared
-/// because MOLECULE carries them. \p s and \p block_entities hold the same
-/// entities in the same order.
-void restore_family(Structure& s, const std::vector<Entity>& block_entities,
-                    const std::vector<RawCategory>& block_extra_rows, bool is_compnd) {
+/// because MOLECULE carries them, plus the family's passthrough records.
+/// \p s and \p block hold the same entities in the same order.
+void restore_family(Structure& s, const Structure& block, bool is_compnd) {
     for (std::size_t i = 0; i < s.entities.size(); ++i) {
         Entity& e = s.entities[i];
-        const Entity& b = block_entities[i];
+        const Entity& b = block.entities[i];
         if (!is_compnd) {
             e.source = b.source;
             continue;
@@ -421,10 +420,10 @@ void restore_family(Structure& s, const std::vector<Entity>& block_entities,
         // categories go back where they were among the others.
         const auto is_name_com = [](const RawCategory& raw) { return lower(raw.name) == "_entity_name_com"; };
         s.extra_rows.erase(std::remove_if(s.extra_rows.begin(), s.extra_rows.end(), is_name_com), s.extra_rows.end());
-        for (std::size_t c = 0; c < block_extra_rows.size(); ++c) {
-            if (!is_name_com(block_extra_rows[c])) continue;
+        for (std::size_t c = 0; c < block.extra_rows.size(); ++c) {
+            if (!is_name_com(block.extra_rows[c])) continue;
             const std::size_t at = std::min(c, s.extra_rows.size());
-            s.extra_rows.insert(s.extra_rows.begin() + static_cast<std::ptrdiff_t>(at), block_extra_rows[c]);
+            s.extra_rows.insert(s.extra_rows.begin() + static_cast<std::ptrdiff_t>(at), block.extra_rows[c]);
         }
         // from_pdb_records decided this from the parsed family; the block's
         // MOLECULE tokens now decide it.
@@ -435,15 +434,26 @@ void restore_family(Structure& s, const std::vector<Entity>& block_entities,
                 });
             });
     }
-    // A family the codec could not reproduce passed through verbatim; with
-    // its values typed again the writer would emit it twice.
+    // A family the codec could not reproduce passed through verbatim, and
+    // typed again it would be written twice; the block's own passthrough
+    // records of the family (free text, or lines beside the typed ones) take
+    // the place of pass 2's, with their positions, so the family renders as
+    // it did before pass 2.
     const std::string tag = is_compnd ? "COMPND" : "SOURCE";
+    const auto position = [](const Structure& from, std::size_t i) {
+        return i < from.extra_pdb_positions.size() ? from.extra_pdb_positions[i] : -1;
+    };
     std::vector<PdbRecord> records;
     std::vector<int> positions;
     for (std::size_t i = 0; i < s.extra_pdb_records.size(); ++i) {
         if (trim_tag(s.extra_pdb_records[i].first) == tag) continue;
         records.push_back(std::move(s.extra_pdb_records[i]));
-        if (i < s.extra_pdb_positions.size()) positions.push_back(s.extra_pdb_positions[i]);
+        positions.push_back(position(s, i));
+    }
+    for (std::size_t i = 0; i < block.extra_pdb_records.size(); ++i) {
+        if (trim_tag(block.extra_pdb_records[i].first) != tag) continue;
+        records.push_back(block.extra_pdb_records[i]);
+        positions.push_back(position(block, i));
     }
     s.extra_pdb_records = std::move(records);
     s.extra_pdb_positions = std::move(positions);
@@ -1088,11 +1098,13 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
         // (restore_family), decided against the Structure the block gave.
         const bool keep_compnd = has_block && logical_family(pairs, "COMPND") == logical_family(block_records, "COMPND");
         const bool keep_source = has_block && logical_family(pairs, "SOURCE") == logical_family(block_records, "SOURCE");
-        std::vector<Entity> block_entities;
-        std::vector<RawCategory> block_extra_rows;
+        // Only what restore_family reads, so the atoms are not copied.
+        Structure block;
         if (keep_compnd || keep_source) {
-            block_entities = s.entities;
-            block_extra_rows = s.extra_rows;
+            block.entities = s.entities;
+            block.extra_rows = s.extra_rows;
+            block.extra_pdb_records = s.extra_pdb_records;
+            block.extra_pdb_positions = s.extra_pdb_positions;
         }
         clear_mapped_families(s);
         // Without COMPND CHAIN lists, SEQRES finds its entity through the
@@ -1102,11 +1114,11 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
         }
         from_pdb_records(pairs, s);
         // Pairs that created entities edited the families that list them.
-        const bool same_entities = std::equal(s.entities.begin(), s.entities.end(), block_entities.begin(),
-                                              block_entities.end(),
+        const bool same_entities = std::equal(s.entities.begin(), s.entities.end(), block.entities.begin(),
+                                              block.entities.end(),
                                               [](const Entity& a, const Entity& b) { return a.id == b.id; });
-        if (keep_compnd && same_entities) restore_family(s, block_entities, block_extra_rows, true);
-        if (keep_source && same_entities) restore_family(s, block_entities, block_extra_rows, false);
+        if (keep_compnd && same_entities) restore_family(s, block, true);
+        if (keep_source && same_entities) restore_family(s, block, false);
     }
 
     if (stale) drop_derived_entity_records(s);
