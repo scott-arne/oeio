@@ -392,7 +392,7 @@ void patch_categories(const Structure& s, std::vector<RawCategory>& cats, std::v
 /// by name, and its residues in atom order have its rows' components in
 /// source order, so they pair in order. Otherwise a residue found by neither
 /// name is new, never heir to a deleted residue's row and its depositor
-/// auth_*. The residue then sets the subchain, entity and component. A row
+/// auth_* (a renumbered subchain pairs by component, above). The residue then sets the subchain, entity and component. A row
 /// found by pdb_* keeps its auth_*, the depositor's. A row found by
 /// component names none of the residue's values, so the residue sets its
 /// pdb_*; it keeps its auth_* only when the source held them apart from

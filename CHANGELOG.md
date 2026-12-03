@@ -63,8 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     takes wwPDB's convention (the residue's author chain, component and
     number in `pdb_*`). A glycan renumbered as a whole keeps its rows, which
     take the new numbers in `pdb_*` and keep the depositor's `auth_*` where
-    the source held them apart; a residue added in place of a deleted one
-    gets a new row and never inherits the deleted residue's `auth_*`.
+    the source held them apart; a residue added in place of a deleted one,
+    or renumbered while the rest of its glycan is not, gets a new row with
+    its own author values, so it never inherits another residue's `auth_*`.
     Glycans read from PDB stay non-polymer.
   - PDB -> mmCIF -> PDB keeps the residue order OEChem's PDB writer gives
     the original molecule: label ids oeio derived for a molecule that had
@@ -90,6 +91,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     holding `;` followed by a token name (`; EC: `), or a SYNONYM name ending
     in `;`, cannot be delimited in PDB text: it survives while the family's
     PDB records are unedited and splits once they are edited.
+    A glycan whose residues all change number at once is read as renumbered
+    and pairs its rows in order by component, so a glycan deleted and
+    re-added with the same components in order, or a renumber combined with a
+    same-component swap, can give a residue another one's depositor numbers
+    in `_pdbx_branch_scheme.auth_*`.
   - Known limits of PDB AUTHOR records: a comma inside one mmCIF author
     name cannot reach PDB, so `Smith, J., Jr.` is written in one fixed form,
     `J.JR.SMITH`, which reads back as `SMITH, J.JR.`; a run of more than 69

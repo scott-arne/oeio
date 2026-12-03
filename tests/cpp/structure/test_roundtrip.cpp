@@ -2701,6 +2701,44 @@ TEST(Roundtrip, GlycoproteinBranchSchemeDeletePlusAddGetsNewRow_A14) {
     }
 }
 
+/// A partial renumber (Decisions: a partially renumbered glycan gets fresh
+/// scheme rows): renumbering only MAN 4 of 1A14's glycan subchain D gives it
+/// a new row with its new author values in pdb_* and auth_*; the depositor's
+/// N MAN 200 is not kept for it. The other residues keep theirs, and the
+/// edited subchain numbers num 1..n.
+TEST(Roundtrip, GlycoproteinBranchSchemePartialRenumberGetsFreshRow_A14) {
+    Structure s = MmcifDocument(read_text_file(fixture_path("1a14.cif.gz")), "1a14").read_block(0);
+    int renumbered = 0;
+    for (Chain& chain : s.models[0].chains) {
+        for (Residue& r : chain.residues) {
+            if (r.label_asym_id != "D" || r.name != "MAN" || r.seq_num != 4) continue;
+            r.seq_num = 104;
+            ++renumbered;
+        }
+    }
+    ASSERT_EQ(renumbered, 1);
+    std::ostringstream out;
+    write_mmcif_block(s, out);
+    const auto rows = row_maps(MmcifDocument(out.str(), "w").raw_categories(0), "_pdbx_branch_scheme");
+    ASSERT_EQ(rows.size(), 6u);
+    std::size_t fresh = rows.size();
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        EXPECT_EQ(rows[i].at("num"), std::to_string(i + 1)) << i;
+        if (rows[i].at("pdb_seq_num") == "104") {
+            fresh = i;
+            continue;
+        }
+        EXPECT_EQ(rows[i].at("auth_asym_id"), "N") << i;
+        EXPECT_EQ(rows[i].at("auth_seq_num"), "200") << i;
+    }
+    ASSERT_LT(fresh, rows.size());
+    EXPECT_EQ(rows[fresh].at("pdb_asym_id"), "A");
+    EXPECT_EQ(rows[fresh].at("pdb_mon_id"), "MAN");
+    EXPECT_EQ(rows[fresh].at("auth_asym_id"), "A");
+    EXPECT_EQ(rows[fresh].at("auth_mon_id"), "MAN");
+    EXPECT_EQ(rows[fresh].at("auth_seq_num"), "104");
+}
+
 /// The wwPDB PDB file of 1A14 numbers its glycan as the mmCIF branch scheme's
 /// pdb_* items do (A NAG 1 .. A MAN 6, not the depositor's N 200), the
 /// convention the writer's new rows follow.
