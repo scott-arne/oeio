@@ -393,7 +393,8 @@ void patch_categories(const Structure& s, std::vector<RawCategory>& cats, std::v
 /// source order, so they pair in order. Otherwise a residue found by neither
 /// name is new, never heir to a deleted residue's row and its depositor
 /// auth_* (a renumbered subchain pairs by component, above). A residue
-/// renumbered to a number another row names takes that row by name, so two
+/// renumbered to a number that another row, not already taken, names with
+/// the residue's own chain and component takes that row by name, so two
 /// residues of one component that trade numbers keep each other's auth_*
 /// (spec 7.2, known limit). The residue then sets the subchain, entity and
 /// component. A row found by pdb_* keeps its auth_*, the depositor's. A row

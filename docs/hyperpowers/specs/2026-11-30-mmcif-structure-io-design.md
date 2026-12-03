@@ -155,11 +155,12 @@
   reordered, a renumbered residue whose new number no source row names (in
   `pdb_*` or `auth_*`) gets a new `_pdbx_branch_scheme` row whose `auth_*`
   are its new author values; the depositor's numbers for it are not kept. A
-  residue renumbered to a number another source row names takes that row,
-  so two residues of one component that trade numbers each keep the other's
-  depositor `auth_*` (a known limit, section 7.2). `pdb_*` stay correct
-  either way. Rejected: pairing unnamed residues with leftover rows by
-  component, which the scheme data cannot tell from a deleted residue
+  residue renumbered to a number that another source row, not already taken
+  by a residue, names with the residue's own chain and component takes that
+  row, so two residues of one component that trade numbers each keep the
+  other's depositor `auth_*` (a known limit, section 7.2). `pdb_*` stay
+  correct either way. Rejected: pairing unnamed residues with leftover rows
+  by component, which the scheme data cannot tell from a deleted residue
   replaced by a new one of the same component, so a new residue would
   inherit a deleted one's depositor numbers.
 - **An unedited COMPND or SOURCE family keeps the block's values on pass
