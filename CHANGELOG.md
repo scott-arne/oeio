@@ -5,7 +5,7 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-03
 
 ### Added
 
@@ -119,19 +119,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Third-party notices.** `THIRD_PARTY_NOTICES.txt` and `LICENSES/` cover
   gemmi v0.7.5 (MPL-2.0) and its bundled PEGTL (MIT), and ship in the wheel
   and sdist.
-
-### Changed
-
-- `.cif` and `.mmcif` no longer go to OEChem by default; set
-  `format = OEFormat::MMCIF` to use OEChem. Writing `.cif` produces mmCIF.
-- `conf_test` is ignored for mmCIF.
-- Piping records into a writer (`operator|`) warns once, after the writer
-  closes, with the number of records it rejected and the file name.
-
-## [0.6.2] - 2026-11-20
-
-### Added
-
 - **`Reader.tell()`** returns the reader's position in the input, or `None`
   for formats that do not track one. For OEChem formats it is
   `oemolistream::tell()`: the offset of the next record in the uncompressed
@@ -154,6 +141,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `.cif` and `.mmcif` no longer go to OEChem by default; set
+  `format = OEFormat::MMCIF` to use OEChem. Writing `.cif` produces mmCIF.
+- `conf_test` is ignored for mmCIF.
+- Piping records into a writer (`operator|`) warns once, after the writer
+  closes, with the number of records it rejected and the file name.
 - **Extension lookup is case-insensitive** (`x.SDF` and `x.Sdf.GZ` resolve
   like `x.sdf`), matching `oemolistream`.
 
@@ -184,8 +176,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SMILES. The check also covers a `ReaderConfig`/`WriterConfig` format
   override, and runs before the writer creates the file.
 - **`.mmcif` opens as mmCIF.** OEChem's table has no `.mmcif` (it names mmCIF
-  `.cif`), so `.mmcif` files were parsed as SMILES. `.mmcif` and `.mmcif.gz`
-  now read and write `OEFormat_MMCIF`.
+  `.cif`), so 0.6.1 parsed `.mmcif` files as SMILES. `.mmcif` and `.mmcif.gz`
+  now open with the native mmCIF reader and writer.
 - **`writer.append()` (and C++ `Writer::append`) return `True` on success.**
   The OEChem sink compared `OEWriteMolecule`'s return code against zero, but
   zero is `OEWriteMolReturnCode::Success`, so success reported `False`.
