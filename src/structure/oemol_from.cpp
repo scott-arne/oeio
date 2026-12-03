@@ -399,8 +399,9 @@ std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, c
 /// name ending in ';', so parsing an unedited family can split a value the
 /// block holds whole, or pass the family through verbatim. The values are
 /// exactly those read_compnd_source writes (tokens, CHAIN lists, the
-/// `_entity_name_com` rows), plus the polymer descriptions pass 2 cleared
-/// because MOLECULE carries them, plus the family's passthrough records.
+/// `_entity_name_com` rows), plus the polymer descriptions and strand ids
+/// pass 2 cleared because MOLECULE and CHAIN carry them, plus the family's
+/// passthrough records.
 ///
 /// Entities are matched by id. An entity the block lacks came from the other,
 /// edited family and keeps what pass 2 gave it; the caller ensures this
@@ -415,11 +416,12 @@ void restore_family(Structure& s, const Structure& block, bool is_compnd) {
             e.source = b.source;
             continue;
         }
+        // Pass 2 cleared the description and strand ids whether or not the
+        // family carried them; a passthrough-only family (no tokens) renders
+        // nothing from them, so they come back with the tokens either way.
         e.compnd = b.compnd;
-        if (!b.compnd.empty()) {
-            e.description = b.description;
-            e.strand_ids = b.strand_ids;
-        }
+        e.description = b.description;
+        e.strand_ids = b.strand_ids;
     }
     if (is_compnd) {
         // Nothing else in pass 2 touches extra_rows, so the block's name
@@ -1097,8 +1099,10 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     if (pass2) {
         // An unedited COMPND or SOURCE family keeps the block's values
         // (restore_family), decided against the Structure the block gave.
-        const bool keep_compnd = has_block && logical_family(pairs, "COMPND") == logical_family(block_records, "COMPND");
-        const bool keep_source = has_block && logical_family(pairs, "SOURCE") == logical_family(block_records, "SOURCE");
+        const bool keep_compnd =
+            has_block && logical_family(pairs, "COMPND") == logical_family(block_records, "COMPND");
+        const bool keep_source =
+            has_block && logical_family(pairs, "SOURCE") == logical_family(block_records, "SOURCE");
         // Only what restore_family reads, so the atoms are not copied.
         Structure block;
         if (keep_compnd || keep_source) {

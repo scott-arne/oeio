@@ -822,6 +822,48 @@ TEST(Roundtrip, UneditedPassthroughFamiliesSurviveThePairsPass) {
     }
 }
 
+/// A block whose COMPND is passthrough text only (compnd_absent, so entity
+/// 1 has no COMPND tokens) and whose `_entity.pdbx_description` and
+/// `_entity_poly.pdbx_strand_id` (A,C; the atoms are on chain A only) no
+/// COMPND token carries.
+constexpr const char* PASSTHROUGH_ONLY_COMPND = R"(data_t
+_entity.id 1
+_entity.type polymer
+_entity.pdbx_description 'TEST PROTEIN'
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id A,C
+_oeio_structure.compnd_absent yes
+loop_
+_oeio_pdb_record.ordinal
+_oeio_pdb_record.tag
+_oeio_pdb_record.value
+1 COMPND '    LYSOZYME FROM AN OLDER PROGRAM'
+)";
+
+/// An unedited passthrough-only COMPND keeps the block's polymer description
+/// and strand ids through the pairs pass, which cleared them, and still
+/// renders exactly its passthrough record.
+TEST(Roundtrip, UneditedPassthroughCompndKeepsDescriptionAndStrandIds) {
+    const Structure s =
+        MmcifDocument(std::string(PASSTHROUGH_ONLY_COMPND) + oeio::test::MINIMAL_ATOMS, "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    ASSERT_TRUE(s.entities[0].compnd.empty());
+    ASSERT_EQ(s.entities[0].description, "TEST PROTEIN");
+    ASSERT_EQ(s.entities[0].strand_ids, (std::vector<std::string>{"A", "C"}));
+    ASSERT_EQ(passthrough_records(s, "COMPND").size(), 1u);
+    const std::vector<std::string> compnd = record_lines(s, "COMPND");
+    ASSERT_EQ(compnd.size(), 1u);
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].description, "TEST PROTEIN") << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (std::vector<std::string>{"A", "C"})) << text;
+    EXPECT_TRUE(back.entities[0].compnd.empty()) << text;
+    EXPECT_EQ(passthrough_records(back, "COMPND"), passthrough_records(s, "COMPND")) << text;
+    EXPECT_EQ(record_lines(back, "COMPND"), compnd) << text;
+}
+
 /// A family the block holds partly typed and partly as passthrough records
 /// keeps both through the pairs pass while unedited.
 TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {
