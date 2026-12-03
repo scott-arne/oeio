@@ -149,6 +149,22 @@
   `FormatError` naming the atom when a coordinate, occupancy or B-factor is
   NaN or infinite. Rejected: writing `nan`, which oeio's own reader rejects,
   so a write that succeeded produced an unreadable file.
+- **A partially renumbered glycan gets fresh scheme rows.** Added in the
+  second backlog round (section 10.2). When only some residues of a glycan
+  subchain are renumbered, or residues are also added, removed or
+  reordered, the renumbered residues get new `_pdbx_branch_scheme` rows
+  whose `auth_*` are their new author values; the depositor's numbers for
+  them are not kept. `pdb_*` stay correct either way. Rejected: pairing
+  unnamed residues with leftover rows by component, which the scheme data
+  cannot tell from a deleted residue replaced by a new one of the same
+  component, so a new residue would inherit a deleted one's depositor
+  numbers.
+- **An unedited COMPND or SOURCE family keeps the block's values on pass
+  2.** Added in the second backlog round (section 10.2). PDB text has no
+  escape for `; TOKEN:` inside a value, so re-parsing an unedited family can
+  split values the block holds whole. Rejected: escaping or rewriting the
+  value in the PDB view (no PDB reader would undo it), and dropping the
+  family from the PDB view (other tools lose the entity names).
 
 ## 1. Summary
 
@@ -1022,7 +1038,8 @@ the written file.
 ## 10. Delivery stages
 
 One plan, four stages in dependency order, a fifth added after the
-final review and a sixth for its backlog; each stage ends with its tests green and leaves the library
+final review, a sixth for its backlog and a seventh (its own plan) for the
+backlog left after the merge; each stage ends with its tests green and leaves the library
 releasable (the new handler is registered only in stage 4).
 
 1. **Model and PDB-record codec:** `structure.h`, `structures_equal`,
@@ -1041,6 +1058,9 @@ releasable (the new handler is registered only in stage 4).
    (block names, long tokens, keyed rows) and integration fixes.
 6. **Backlog round** (added before merge): the items the final review left
    open, section 10.1.
+7. **Second backlog round** (added after merge): the entries stage 6 left
+   in `BACKLOG.md`, and repository-relative paths in the planning
+   documents, section 10.2.
 
 ### 10.1 Backlog round
 
@@ -1152,6 +1172,77 @@ user stays until the user answers it.
   - The README's source-build commands are run as written in a throwaway
     uv virtual environment (never a shared environment), corrected where
     they fail, and re-run until the corrected commands succeed.
+
+### 10.2 Second backlog round
+
+Every entry of `BACKLOG.md` left by stage 6 is resolved in this stage, under
+the rules of section 10.1 (each entry removed in the commit that resolves
+it, the file deleted once it is empty). The planning documents lose the
+author's home-directory paths in the same stage.
+
+- **COMPND and SOURCE values PDB text cannot delimit.** A value that holds
+  `;` followed by a COMPND token (`; EC: `), or a SYNONYM ending in `;`,
+  splits when the family is parsed back. When pass 2 of `from_oemol` runs
+  (section 7.1) and the molecule's COMPND records equal, as logical
+  records, the COMPND records `to_pdb_records` renders from the Structure
+  read from the molecule's MMCIF block, the family is unedited: every value
+  COMPND carries keeps the block's value (entity descriptions, the
+  `_entity_name_com` rows, the other COMPND tokens and the entities' chain
+  lists), whatever else pass 2 changes. SOURCE follows the same rule with
+  its own values. An edited family is parsed as before; a value it cannot
+  delimit then splits, which is a CHANGELOG known limit. Tests: an entity
+  whose description holds `; EC: 1.1.1.1` and one whose last name ends in
+  `;` survive a from_oemol call in which an edited TITLE pair forces pass 2.
+- **HEADER id after an edit.** The re-rendered HEADER branch of
+  `read_free_text` applies the loose branch's id rule: a decoded
+  4-character idCode clears `Metadata::entry_id`, so an edited idCode pair
+  of an mmCIF-origin molecule writes the new `_entry.id`. A HEADER with no
+  idCode leaves the held entry id alone. Test: an mmCIF-origin molecule
+  whose HEADER pair is edited to another idCode writes that id as
+  `_entry.id`.
+- **Branch-scheme matching order.** `regenerate_branch_scheme` counts, over
+  all residues of branched entities and before any row is taken, the
+  residues some source row names by `pdb_*` and the residues some row names
+  by `auth_*`. The convention that names more residues runs first; a tie
+  keeps `pdb_*` first, so wwPDB data (whose `pdb_*` hold the coordinates'
+  author values) matches as before. A source written in the other
+  convention (`auth_*` hold the coordinates, `pdb_*` hold label values)
+  therefore matches by `auth_*` first, and an unedited rewrite keeps its
+  rows exactly. Test: such a source, with a label asym equal to the author
+  chain and author numbers offset from `num` so that a `pdb_*` triple of
+  one row equals another residue's author values, rewrites unedited with
+  identical rows.
+- **LINK partner elements across models.** The writer's
+  `_oeio_conn_element` check and the reader's partner lookup use one shared
+  index of partner-atom elements, declared in `mmcif_carriers.h`: residue
+  key plus `Atom::name` mapped to the element of the first such atom in
+  model order (models[0] first), and residue key plus label atom name
+  mapped to `Atom::name`, built exactly as `ModelIndex` builds them today.
+  The writer builds it once per write instead of scanning the models for
+  each partner. Test: a two-model structure whose LINK partner atom exists
+  only in the second model, with an element the name rules would not
+  derive, round-trips the element through mmCIF.
+- **Branch-scheme wording and partial renumbering.** Section 7.2, section
+  10.1 and CHANGELOG.md say a residue never takes another residue's
+  `auth_*`. That holds only for subchains not read as renumbered as a
+  whole; the wording is scoped to them, and the remaining case (a glycan
+  deleted and re-added with the same components in order, or a renumber
+  combined with a same-component swap, where depositor `auth_*` can land
+  on the wrong residue while `pdb_*` stay correct) is a known limit in
+  section 7.2 and CHANGELOG.md. A partial renumber writes fresh rows for
+  the renumbered residues, replacing their depositor `auth_*` with the new
+  author values (Decisions); section 7.2 says so, and a test on the 1A14
+  fixture pins it: renumbering one residue of a glycan subchain writes that
+  residue's new author values in both `pdb_*` and `auth_*`, while the
+  subchain's other residues keep their depositor `auth_*`.
+- **Repository-relative paths in the planning documents.** No tracked file
+  holds the author's home-directory path. A path inside this repository
+  becomes repository-relative. A path outside it cannot, so it becomes a
+  neutral stand-in: a sibling repository `../<name>`, the OpenEye toolkits
+  `<openeye-root>`, the Gaussian install `<gaussian-root>`, the dependency
+  cache `<deps-cache>`, a session scratch directory `<scratch>`, a Python
+  interpreter `python` and the ruff binary `ruff`. Acceptance: `git grep`
+  for the home-directory prefix finds nothing.
 
 ## 11. Out of scope
 
