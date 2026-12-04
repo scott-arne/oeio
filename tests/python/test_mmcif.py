@@ -174,11 +174,6 @@ class TestMmcifTokens:
         assert oechem.OEHasMMCIFData(dst)
 
 
-_STATIC = oeio.oeio._STATIC_LINK
-static_only = pytest.mark.skipif(
-    not _STATIC, reason="the oeio-registry copy is only separate on a static build")
-
-
 def _latin1_pdb(tmp_path):
     """Write a PDB whose HEADER and REMARK carry the Latin-1 byte 0xC9."""
     path = tmp_path / "latin1.pdb"
@@ -281,50 +276,3 @@ class TestNonUtf8Bytes:
         assert oeio.to_bytes(mol, "cif")
         assert _write(mol, tmp_path / "out.pdb")
         assert oechem.OEHasMMCIFData(mol)
-
-
-@static_only
-class TestStaticBridgeState:
-    """The oeio-registry copy ends each write in the state the read left it."""
-
-    def test_ordinary_molecule_cpp_side_empty_after_read_and_write(self, tmp_path):
-        for mol in (_read_first(DATA / "1crn.pdb.gz"), _edited_1crn()):
-            assert oeio.oeio._bridge_pdb_pairs(mol) == []
-            assert oeio.oeio._bridge_mmcif_block(mol) == ""
-            _write(mol, tmp_path / "out.cif")
-            assert oeio.oeio._bridge_pdb_pairs(mol) == []
-            assert oeio.oeio._bridge_mmcif_block(mol) == ""
-
-    def test_cpp_side_empty_after_token_writes(self):
-        # Read through Python's oechem, so every pair lives in Python's
-        # registry and each write has to lend them to C++ and take them back.
-        ifs = oechem.oemolistream(str(DATA / "1crn.pdb.gz"))
-        mol = oechem.OEGraphMol()
-        assert oechem.OEReadMolecule(ifs, mol)
-        assert oechem.OEHasPDBData(mol, "SEQRES")
-        assert oeio.oeio._bridge_pdb_pairs(mol) == []
-        oeio.to_string(mol, "cif")
-        oeio.to_bytes(mol, "mmcif", gzip=True)
-        assert oeio.oeio._bridge_pdb_pairs(mol) == []
-        assert oeio.oeio._bridge_mmcif_block(mol) == ""
-        # A write that fails part-way hands the pairs back too.
-        oechem.OEAddPDBData(mol, "USER  ", "line one\n;line two")
-        with pytest.raises(oeio.FormatError):
-            oeio.to_string(mol, "cif")
-        assert oeio.oeio._bridge_pdb_pairs(mol) == []
-        assert oeio.oeio._bridge_mmcif_block(mol) == ""
-
-    def test_latin1_cpp_copy_kept_through_edit_and_write(self, tmp_path):
-        mol = _read_first(_latin1_pdb(tmp_path))
-        before = oeio.oeio._bridge_pdb_pairs(mol)
-        assert any(t == "HEADER" and "CAF\udcc9" in v for t, v in before)
-        oechem.OEAddPDBData(mol, "SEQRES", "   1 A    2  THR CYS")
-        _write(mol, tmp_path / "edited.cif")
-        assert oeio.oeio._bridge_pdb_pairs(mol) == before
-
-    def test_non_utf8_mmcif_block_reaches_bridge(self, tmp_path):
-        mol = _latin1_mmcif_block_mol(tmp_path)
-        block = oechem.OEGetMMCIFData(mol)
-        oeio.oeio._bridge_apply(mol, [], block)
-        assert oeio.oeio._bridge_mmcif_block(mol) == block
-        oeio.oeio._bridge_clear(mol)

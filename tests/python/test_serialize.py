@@ -155,6 +155,30 @@ class TestErrors:
         with pytest.raises(oeio.FormatError):
             oeio.from_string("this is not an sdf", "sdf")
 
+    def test_unparseable_sdf_bytes_raise(self):
+        with pytest.raises(oeio.FormatError, match="failed to parse"):
+            oeio.from_bytes(b"not a molecule", "sdf")
+
+    def test_unparseable_sdf_bytes_into_return_false(self):
+        assert oeio.from_bytes_into(oechem.OEGraphMol(), b"not a molecule", "sdf") is False
+
+
+class TestQueryAndAtomless:
+    def test_query_round_trips_through_sdf_bytes(self):
+        query = oechem.OEQMol()
+        assert oechem.OEParseSmarts(query, "C~C-[O,N]")
+        query.SetTitle("query")
+        back = oeio.from_bytes(oeio.to_bytes(query, "sdf"), "sdf")
+        assert (back.NumAtoms(), back.NumBonds(), back.GetTitle()) == (3, 2, "query")
+
+    def test_atomless_molecule_to_string_writes_title_and_tag(self):
+        mol = oechem.OEGraphMol()
+        mol.SetTitle("x")
+        oechem.OESetSDData(mol, "k", "v")
+        text = oeio.to_string(mol, "sdf")
+        assert text.splitlines()[0] == "x"
+        assert "<k>\nv\n" in text
+
 
 class TestMmcifTokens:
     def test_to_string_cif_round_trip_keeps_pdb_data(self):

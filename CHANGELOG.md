@@ -5,6 +5,22 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Molecule data crosses intact on the Windows wheel.** The Windows wheel
+  links OpenEye statically, so its OEChem keyed SD tags, titles and typed
+  values with different integers than Python's `openeye.oechem`. SD tags read
+  by `oeio.read` were invisible from Python, `to_bytes`, `to_string` and
+  `.oeb` writes lost conformer SD tags and a renamed molecule's title, and an
+  FCHK file's `Basis` could read back as its total energy. Static builds now
+  hand each molecule across as OEB bytes, so every crossing carries the same
+  data as on macOS and Linux, and non-UTF-8 bytes in PDB data arrive
+  byte-exact. One limit remains on the Windows wheel: a query molecule
+  (`OEQMolBase`) read through a `Reader` or written with `Writer.append`
+  keeps its atoms, bonds and title but not its SD tags or typed values.
+
 ## [0.7.1] - 2026-12-03
 
 ### Fixed

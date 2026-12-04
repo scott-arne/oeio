@@ -68,8 +68,12 @@ writer instead, and note that `conf_test` is ignored for mmCIF.
   append returns false.
 - The serialization tokens `"cif"` and `"mmcif"` (any case, optional leading
   dot) use this handler; the numeric `OEFormat::MMCIF` still uses OEChem.
-- On static builds (Windows wheels), PDB data pairs and the MMCIF block cross
-  between C++ and Python on read and write, for every output format.
+- On static builds (the Windows wheel), molecules cross between oeio's C++
+  code and Python's `openeye.oechem` as OEB bytes, so titles, SD tags, typed
+  values, PDB data pairs and the MMCIF block arrive intact, non-UTF-8 bytes
+  included. A query molecule (`OEQMolBase`) read through a `Reader` or
+  written with `Writer.append` is the exception: on static builds it keeps
+  its atoms, bonds and title but not its SD tags or typed values.
 - `oeio::structure::Structure` is the format-neutral model behind the handler,
   with PDB-record and OEMol bridges. A Structure marked headerless (made from a
   molecule with no title, PDB data or MMCIF block) keeps that flag when header
