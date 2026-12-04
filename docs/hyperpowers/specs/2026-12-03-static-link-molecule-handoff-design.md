@@ -62,7 +62,10 @@
   data-bearing query writes on static builds (breaks callers who never read
   that data back); building the query in Python from a handed-off graph
   molecule (cannot reproduce what `OEReadMolecule(ifs, OEQMolBase&)` builds
-  for query formats).
+  for query formats). Plan-time probes (section 2) found that oeio's file
+  paths carry no query expressions on any build, so the direct crossing is
+  kept because it is today's path for queries, not for added fidelity; the
+  query test checks the routing instead (section 4).
 - **Static-build regressions are caught before a tag.** A local script runs
   the Python suite against a static build on macOS, and the Windows wheel job
   also runs on pull requests and pushes to master. Rejected: relying on the
@@ -118,6 +121,19 @@ static builds, so each molecule is only ever touched by one OEChem copy.
   `OEQMol`'s query expressions: a query parsed from
   `[#6;X4][C,N]=,:[O;H1]` matches one of seven test molecules before the
   round trip and all seven after it.
+- **Query expressions and oeio's file paths (plan-time probe, shared
+  build).** Reading SDF into an `OEQMol`, through oeio or through OEChem
+  directly, gives a query with no atom expressions (OEChem warns "missing
+  query atom expression" and the query matches everything). OEChem's own
+  `OEWriteMolecule` of a SMARTS query to `.oeb` or `.sdf` drops the
+  expressions too, so `Writer.append` of a query and an OEB-crossed query
+  write the same records.
+- **Atomless molecules and OEB (plan-time probe).** `OEReadMolFromBytes`
+  and `OEReadMolecule` return `false` for an OEB molecule with no atoms, even
+  though they decode its title and SD data. Shared builds write atomless
+  molecules (`Writer.append` and `to_string` of a titled, atomless
+  `OEGraphMol` write a 0-atom SDF record) and refuse to read them (oeio's SDF
+  reader and `from_bytes` both treat them as failures).
 - **What oeio itself attaches.** oeio's C++ code sets generic data in two
   places only: `src/fchk_reader.cpp` (typed scalars) and
   `src/structure/oemol_to.cpp` (PDB pairs and the MMCIF block). OEChem's own
@@ -224,9 +240,15 @@ the direct path instead, as 3.2 says):
   `_oechem_text`, `_oechem_pairs`.
 - The static branches of the six serializers in `python/oeio/__init__.py`.
 - `tests/python/test_mmcif.py::TestStaticBridgeState`, which tests bridge
-  internals that no longer exist. The behaviour it protected (non-UTF-8 bytes
-  survive reads, edits and writes) stays covered by the Latin-1 tests in the
-  same file, which run in both lanes.
+  internals that no longer exist, and the two `static_only` tests in
+  `TestNonUtf8Bytes` (`test_colliding_latin1_pairs_never_write_removed_bytes`,
+  `test_identical_latin1_pairs_keep_their_bytes_after_a_delete`), whose
+  premise is the bridge's lossy copy: Python holding two different non-UTF-8
+  bytes as the same U+FFFD text. After the hand-off, Python holds the bytes
+  themselves on static builds too, as the comment above those tests says of
+  shared builds. The behaviour they protected (non-UTF-8 bytes survive reads,
+  edits and writes) stays covered by the other Latin-1 tests in the same
+  file, which run in both lanes.
 
 ### 3.6 Errors
 
@@ -235,6 +257,11 @@ the direct path instead, as 3.2 says):
 - A failed OEB encode or decode on either side raises
   `FormatError("oeio: static-build molecule hand-off failed")`. It signals an
   internal fault, never end of stream.
+- An atomless molecule is not a decode failure. OEChem's OEB reader returns
+  `false` for a molecule with no atoms even after decoding its title and data
+  (and shared builds write such molecules), so a decode that returns `false`
+  succeeds when the decoded molecule has no atoms and re-encodes, with the
+  decoding side's OEChem, to exactly the bytes given.
 - End of stream stays distinct: the read hand-offs return `None`.
 - The serializer hand-offs keep today's error contract: an unwriteable or
   unreadable format raises `FormatError`, and a failed parse returns `False`
@@ -248,10 +275,16 @@ the direct path instead, as 3.2 says):
 - New tests in `tests/python/test_oeio.py`, run in both lanes:
   - `read_into` into an `OEGraphMol` keeps the caller's object and class,
     with title and SD tags visible from Python.
-  - `as_type(oechem.OEQMol)` yields queries whose substructure search
-    matches the molecule each was read from and does not match an unrelated
-    molecule (an OEB-crossed query would match both), proving queries keep
-    the direct crossing.
+  - Routing: reading an `OEMol` or `OEGraphMol` and appending one call the
+    OEB hand-off functions on a static build and never on a shared one, and
+    reading into or appending an `OEQMol` never calls them on either build.
+    (A behavioural check is not possible: a query read from SDF or OEB has no
+    atom expressions on any build, and OEChem's own `OEWriteMolecule` drops
+    a SMARTS query's expressions when it writes `.sdf` or `.oeb`, so a
+    direct and an OEB-crossed query give the same results.)
+  - Writing an atomless molecule with a title and an SD tag to `.sdf`
+    through `Writer.append` and `to_string` writes both, as shared builds
+    do today.
   - A file read and written through oeio (`.sdf` to `.oeb` to `.sdf`) keeps
     the title and every SD tag.
 - The hand-off functions are compiled into every build, so their contracts
