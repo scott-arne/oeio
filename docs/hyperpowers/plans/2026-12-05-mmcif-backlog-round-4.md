@@ -287,6 +287,46 @@ _entity_poly_seq.mon_id
            atom_site_with("HETATM 1 O O  . HOH B 3 . ? 5.000 0.000 0.000 0.50 20.00 ? 101 HOH A O 1\n");
 }
 
+/// An entity with a variant sequence (ALA1) that owns a chain of its own (C,
+/// listed first because it holds the atoms) and also shares chain A with
+/// another entity: the single-owner block C stores author names first, and the
+/// unedited shared block A must still be accepted (order-independent check).
+std::string variant_entity_on_own_and_shared_chain() {
+    return std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'FIRST'
+2 polymer 'SECOND'
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' C,A
+2 'polypeptide(L)' A
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 ALA1
+2 1 GLY
+)") + PASSTHROUGH_COMPND +
+           atom_site_with("ATOM   1 N N  . ALA1 C 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 1 ALA C N  1\n"
+                          "ATOM   2 C CA . ALA1 C 1 1 ? 1.458 0.000 0.000 1.00 10.00 ? 1 ALA C CA 1\n");
+}
+
+TEST(Roundtrip, SharedChainSplitDoesNotDependOnChainOrder) {
+    const Structure s = MmcifDocument(variant_entity_on_own_and_shared_chain(), "t").read_block(0);
+    const std::map<std::string, std::vector<std::string>> before = sequences_of(s);
+    ASSERT_EQ(before, (std::map<std::string, std::vector<std::string>>{{"1", {"ALA1"}}, {"2", {"GLY"}}}));
+    ASSERT_EQ(record_lines(s, "SEQRES"),
+              (std::vector<std::string>{"SEQRES   1 C    1  ALA", "SEQRES   1 A    2  ALA GLY"}));
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), before) << text;
+}
+
 TEST(Roundtrip, AtomlessEntitiesSharingAChainKeepBothSequences) {
     const Structure s = MmcifDocument(two_atomless_entities_sharing_a(), "t").read_block(0);
     ASSERT_EQ(record_lines(s, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    3  GLY SER ALA"}));
@@ -325,8 +365,8 @@ TEST(Roundtrip, EditedSharedSeqresPassesThrough) {
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `cmake --build build-mmcif -j` then `build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.SchrodingerPass2*:Roundtrip.AtomlessEntitiesSharing*:Roundtrip.EditedSharedSeqres*'`
-Expected: the first two fail (sequences lost); `EditedSharedSeqresPassesThrough` passes (the behaviour it pins is today's).
+Run: `cmake --build build-mmcif -j` then `build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.SchrodingerPass2*:Roundtrip.AtomlessEntitiesSharing*:Roundtrip.EditedSharedSeqres*:Roundtrip.SharedChainSplit*'`
+Expected: `SchrodingerPass2KeepsSharedChainSequences`, `AtomlessEntitiesSharingAChainKeepBothSequences` and `SharedChainSplitDoesNotDependOnChainOrder` fail (sequences lost); `EditedSharedSeqresPassesThrough` passes (the behaviour it pins is today's). If the reader rejects the `variant_entity_on_own_and_shared_chain` fixture or its ASSERTs on the read Structure do not hold (for example it needs a `_chem_comp` row for ALA1, or SEQRES renders in another order), adjust the fixture so it still has an entity with a variant sequence owning one chain alone that SEQRES lists before a chain it shares, and say what you changed in your report.
 
 - [ ] **Step 3: Thread the hints**
 
@@ -355,6 +395,18 @@ In `src/structure/pdb_records_seq.cpp`, give `read_seq` the `const SequenceHints
 In `src/structure/pdb_records_seq.cpp`, add before `assign_sequences`:
 
 ```cpp
+/// \p ids under their SEQRES (author) names.
+std::vector<std::string> mapped_names(const std::vector<std::string>& ids,
+                                      const std::map<std::string, std::string>& names) {
+    std::vector<std::string> out;
+    out.reserve(ids.size());
+    for (const std::string& id : ids) {
+        const auto it = names.find(id);
+        out.push_back(it == names.end() ? id : it->second);
+    }
+    return out;
+}
+
 /// A SEQRES chain several entities list (\p owners, indexes of entities that
 /// existed before SEQRES) is accepted when its names equal the owners' hinted
 /// sequences concatenated in the order the writer renders them, each mapped
@@ -368,18 +420,23 @@ bool split_shared_chain(const SeqresBlock& b, const std::vector<std::size_t>& ow
         if (i >= assigned.size()) return false;
         const auto h = hints.find(entities[i].id);
         if (h == hints.end() || h->second.empty()) return false;
-        if (assigned[i] && entities[i].sequence != h->second) return false;
         hinted[i].sequence = h->second;
     }
     const std::map<std::string, std::string> names = author_names(models, hinted);
+    // An owner an earlier single-owner chain already gave a sequence (its
+    // author names) must name the same residues as its hint, whichever chain
+    // SEQRES listed first.
+    for (const std::size_t i : owners) {
+        if (assigned[i] && entities[i].sequence != hinted[i].sequence &&
+            entities[i].sequence != mapped_names(hinted[i].sequence, names))
+            return false;
+    }
     std::vector<std::string> expected;
     for (const ChainSequence& c : seqres_chain_order(hinted, models)) {
         if (c.chain != b.chain) continue;
         for (const Entity* e : c.entities) {
-            for (const std::string& id : e->sequence) {
-                const auto it = names.find(id);
-                expected.push_back(it == names.end() ? id : it->second);
-            }
+            const std::vector<std::string> part = mapped_names(e->sequence, names);
+            expected.insert(expected.end(), part.begin(), part.end());
         }
     }
     if (expected != b.names) return false;
@@ -426,13 +483,8 @@ and, in the single-owner branch, keep a sequence a split already gave the owner 
             if (assigned[owner] && entities[owner].sequence != b.names) {
                 // The owner's sequence came from a shared chain with its
                 // variant ids; this chain must name the same residues.
-                const std::map<std::string, std::string> names = author_names(models, entities);
-                std::vector<std::string> mapped;
-                for (const std::string& id : entities[owner].sequence) {
-                    const auto it = names.find(id);
-                    mapped.push_back(it == names.end() ? id : it->second);
-                }
-                if (mapped != b.names) return false;
+                if (mapped_names(entities[owner].sequence, author_names(models, entities)) != b.names)
+                    return false;
             } else {
                 entities[owner].sequence = b.names;
             }
@@ -440,7 +492,7 @@ and, in the single-owner branch, keep a sequence a split already gave the owner 
         }
 ```
 
-(The rest of the loop body, the `else if (owner != entities.size())` and later branches, stays as it is.)
+(The rest of the loop body, the `else if (owner != entities.size())` and later branches, stays as it is.) In `render_seqres`, replace the inner name-mapping loop with `mapped_names(e->sequence, names)` so all three places share one mapping.
 
 - [ ] **Step 5: Pass the block's sequences from from_oemol**
 
