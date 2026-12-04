@@ -1,8 +1,15 @@
 name: Build Wheels
 
+# Tags and manual runs build and test every wheel. Pull requests and pushes to
+# master build only the Windows wheel: it is the one static OpenEye link, so
+# it is where static-only bugs show up, and they used to surface only in a
+# release build. build-windows authenticates to GCP, so it runs only for
+# pull requests from branches of this repository (see its if:).
 on:
   push:
     tags: ['v*']
+    branches: [master]
+  pull_request:
   workflow_dispatch:
 
 env:
@@ -27,6 +34,7 @@ env:
 
 jobs:
   build-linux:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
 
     permissions:
       contents: read
@@ -209,6 +217,7 @@ jobs:
           path: dist/*.whl
           retention-days: 2
   build-macos:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
 
     permissions:
       contents: read
@@ -316,6 +325,11 @@ jobs:
           path: dist/*.whl
           retention-days: 2
   build-windows:
+    # GitHub gives a fork's pull request no secrets and no id-token, so the
+    # GCP login would fail; skip the job instead. Pull requests from this
+    # repository's own branches run it with the credentials, and only the
+    # owner pushes those branches.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     permissions:
       contents: read
@@ -412,6 +426,7 @@ jobs:
           retention-days: 2
   # Collect all wheels into a single artifact
   collect-wheels:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
 
     needs: [build-linux, build-macos, build-windows]
     runs-on: ubuntu-latest
@@ -444,6 +459,7 @@ jobs:
   # 2026.1.0 ships no py310 wheel; requires-python in pyproject.toml is pinned
   # to >=3.11 for the same reason.
   abi3-smoke:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: collect-wheels
     strategy:
       fail-fast: false
