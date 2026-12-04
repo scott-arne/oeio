@@ -120,9 +120,9 @@
 - **Delivery in four stages within one plan.** Stage order in section 10;
   each stage ends with its own tests passing. A fifth stage, for the final
   review's findings, and a sixth, for the backlog the final review left
-  (section 10.1), were added during execution. A seventh, an eighth and a
-  ninth, for the backlogs left after merges (sections 10.2, 10.3 and 10.4),
-  each ran as a plan of its own.
+  (section 10.1), were added during execution; stages 1-6 are that one
+  plan. A seventh, an eighth and a ninth, for the backlogs left after
+  merges (sections 10.2, 10.3 and 10.4), are follow-up plans of their own.
 - **Static (Windows) builds bridge PDB pairs and the MMCIF block across the
   two OpenEye registries.** Superseded in release 0.7.2 by the OEB molecule
   hand-off (the decision "The static-build bridge is superseded by the OEB
@@ -1101,9 +1101,10 @@ the written file.
 
 ## 10. Delivery stages
 
-One plan, four stages in dependency order, a fifth added after the
-final review, a sixth for its backlog, and a seventh, an eighth and a ninth
-(each its own plan) for the backlogs left after merges; each stage ends with its tests green and leaves the library
+The original plan has four stages in dependency order, a fifth added after
+the final review and a sixth for its backlog; a seventh, an eighth and a
+ninth are follow-up plans of their own, for the backlogs left after merges.
+Each stage ends with its tests green and leaves the library
 releasable (the new handler is registered only in stage 4).
 
 1. **Model and PDB-record codec:** `structure.h`, `structures_equal`,
@@ -1442,9 +1443,12 @@ found. Terms are those of section 10.3.
     pass 2 does not run, and the block's sequences, row ids and variant ids
     are kept. Removing the SEQRES pair from such a molecule now counts as an
     edit (today the block renders no SEQRES either, so it went unnoticed).
-  - Test (gtest): `schrodinger_style.cif` through to_oemol and from_oemol,
-    unedited, writes `_entity_poly_seq` for both entities and no SEQRES
-    `_oeio_pdb_record`.
+  - Tests (gtest): `schrodinger_style.cif` through to_oemol and from_oemol,
+    unedited, writes the fixture's `_entity_poly_seq` rows exactly (entity
+    ids, `num` values and mon_ids, `ALA1` and `SER1` included) and no SEQRES
+    `_oeio_pdb_record`; the same molecule with its SEQRES pairs removed
+    writes no `_entity_poly_seq` for chain R's entities (the removal is an
+    edit and is honoured).
 - **SEQRES chains shared by several entities.** Verified on 0.7.2: when pass
   2 runs, a SEQRES chain listed by two entities (the Schrodinger chain R,
   with atoms and COMPND tokens; or two atomless tokenless entities after the
