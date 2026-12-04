@@ -1446,9 +1446,11 @@ found. Terms are those of section 10.3.
   - Tests (gtest): `schrodinger_style.cif` through to_oemol and from_oemol,
     unedited, writes the fixture's `_entity_poly_seq` rows exactly (entity
     ids, `num` values and mon_ids, `ALA1` and `SER1` included) and no SEQRES
-    `_oeio_pdb_record`; the same molecule with its SEQRES pairs removed
-    writes no `_entity_poly_seq` for chain R's entities (the removal is an
-    edit and is honoured).
+    `_oeio_pdb_record`; the same molecule with its SEQRES pairs removed is
+    treated as edited: pass 2 runs, so the written sequences are no longer
+    the block's rows with their variant ids (Assumption: without SEQRES,
+    pass 2 leaves chain R's entities without the block's `ALA1`/`SER1`
+    sequences, validate via this test before writing its assertion).
 - **SEQRES chains shared by several entities.** Verified on 0.7.2: when pass
   2 runs, a SEQRES chain listed by two entities (the Schrodinger chain R,
   with atoms and COMPND tokens; or two atomless tokenless entities after the
