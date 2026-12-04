@@ -77,6 +77,14 @@ jobs:
       - name: Setup Python environment
         run: |
           ${{ matrix.python }} -m venv /opt/venv
+          # Any GITHUB_PATH entry makes the runner rebuild PATH for later
+          # container steps from these entries plus the image's declared PATH.
+          # rockylinux:9 images from 2026-11 declare none, which left PATH as
+          # /opt/venv/bin alone and "sh" unfindable, so list the system
+          # directories explicitly.
+          for d in /bin /sbin /usr/bin /usr/sbin /usr/local/bin /usr/local/sbin; do
+            echo "$d" >> $GITHUB_PATH
+          done
           echo "/opt/venv/bin" >> $GITHUB_PATH
           /opt/venv/bin/pip install --upgrade pip setuptools wheel
           /opt/venv/bin/pip install scikit-build-core ninja cmake build "swig==${{ env.SWIG_VERSION }}" auditwheel patchelf

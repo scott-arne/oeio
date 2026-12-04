@@ -44,9 +44,10 @@ MmcifMolSource::MmcifMolSource(const std::string& path, const oechem::ReaderConf
     // at open, and tells mmCIF from small-molecule CIF before any record.
     auto doc = std::make_unique<structure::MmcifDocument>(structure::read_text_file(path), path);
     if (doc->kind() == structure::DocumentKind::SMALL_MOLECULE) {
-        oechem::ReaderConfig small = cfg;
-        small.format = OEChem::OEFormat::CIF;
-        delegate_ = make_oechem_source(path, small);
+        // Not named "small": the Windows SDK defines small as a macro for char.
+        oechem::ReaderConfig cif_cfg = cfg;
+        cif_cfg.format = OEChem::OEFormat::CIF;
+        delegate_ = make_oechem_source(path, cif_cfg);
         return;
     }
     doc_ = std::move(doc);
