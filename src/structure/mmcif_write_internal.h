@@ -96,6 +96,14 @@ std::vector<SpecToken> derived_source(const Structure& s, const Entity& e);
 /// \brief A table of model rows (no extra items), columns as in owned_table.
 OutTable plain_table(const std::string& category, const std::vector<Row>& rows);
 
+/// \brief `_oeio_entity_atom_chains` for the OEChem MMCIF block (spec 10.3):
+/// one row for every polymer entity with no COMPND tokens and no sequence,
+/// listing the author chains of models[0] holding its residues. Nothing but
+/// the block names such an entity's atomless strands, and the block omits
+/// the atoms, so from_oemol needs this to tell an unedited strand list from
+/// one whose atoms moved.
+OutTable entity_atom_chains_table(const Structure& s);
+
 /// \brief True when the reader finds PDB pairs (to_pdb_records non-empty) in
 /// the block write_mmcif_block writes for \p s.
 ///

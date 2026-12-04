@@ -1737,6 +1737,18 @@ std::map<std::string, std::string> ParsedMetadata::nonpoly_components() const {
     return out;
 }
 
+std::map<std::string, std::vector<std::string>> ParsedMetadata::entity_atom_chains() const {
+    if (impl_->doc.blocks.empty()) return {};
+    const Table rows = find_table(impl_->doc.blocks[0], "_oeio_entity_atom_chains");
+    std::map<std::string, std::vector<std::string>> out;
+    for (std::size_t row = 0; row < rows.rows(); ++row) {
+        const std::string entity = rows.str(row, "entity_id", "");
+        if (entity.empty()) continue;
+        out[entity] = split_list(rows.str(row, "auth_asym_ids", ""), ',');
+    }
+    return out;
+}
+
 void read_metadata(const gemmi::cif::Block& block, Structure& s) {
     const ModelIndex index(s, find_table(block, "_struct_conn").rows() > 0);
     const std::vector<CategoryItems> cats = categories_in_order(block);

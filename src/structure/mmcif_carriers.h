@@ -418,6 +418,12 @@ public:
     /// components, is left out.
     std::map<std::string, std::string> nonpoly_components() const;
 
+    /// \brief Entity id -> the author chains `_oeio_entity_atom_chains`
+    /// recorded as holding the entity's atoms when the OEChem block was
+    /// written (spec 10.3); an empty list for a null value. Empty for a block
+    /// without the category, which 0.7.2 and older wrote.
+    std::map<std::string, std::vector<std::string>> entity_atom_chains() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

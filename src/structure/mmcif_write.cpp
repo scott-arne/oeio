@@ -1265,6 +1265,8 @@ void write_mmcif_block(const Structure& s, std::ostream& out, bool include_atoms
     if (include_atoms) {
         write_segments(s, text);
         write_bonds(s, text);
+    } else {
+        print_table(text, entity_atom_chains_table(s));
     }
 
     out << text.str();

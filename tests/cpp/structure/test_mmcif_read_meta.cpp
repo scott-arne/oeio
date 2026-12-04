@@ -1554,4 +1554,12 @@ TEST(MmcifMeta, NonpolyComponentsFromEitherCategory) {
     EXPECT_EQ(ParsedMetadata(ambiguous).nonpoly_components(), (Map{{"MG", "6"}}));
 }
 
+TEST(MmcifMeta, EntityAtomChainsByEntity) {
+    using Map = std::map<std::string, std::vector<std::string>>;
+    const std::string text = "data_t\nloop_\n_oeio_entity_atom_chains.entity_id\n"
+                             "_oeio_entity_atom_chains.auth_asym_ids\n1 A,C\n2 ?\n";
+    EXPECT_EQ(ParsedMetadata(text).entity_atom_chains(), (Map{{"1", {"A", "C"}}, {"2", {}}}));
+    EXPECT_EQ(ParsedMetadata("data_t\n_entry.id x\n").entity_atom_chains(), Map{});
+}
+
 }  // namespace

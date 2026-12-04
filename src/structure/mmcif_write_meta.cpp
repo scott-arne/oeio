@@ -25,6 +25,7 @@
 #include "cif_table.h"
 #include "mmcif_carriers.h"
 #include "mmcif_write_internal.h"
+#include "oeio/structure/mmcif_write.h"
 #include "pdb_format.h"
 
 namespace oeio {
@@ -929,6 +930,18 @@ std::vector<Row> atom_type_rows(const Structure& s) {
 }
 
 }  // namespace
+
+OutTable entity_atom_chains_table(const Structure& s) {
+    OutTable t{"_oeio_entity_atom_chains", {"entity_id", "auth_asym_ids"}, {}};
+    for (const Entity& e : s.entities) {
+        if (!is_polymer(e) || !e.compnd.empty() || !e.sequence.empty()) continue;
+        const std::vector<std::string> chains = atom_strands(s, e.id);
+        t.rows.push_back({cif_quote(e.id, "_oeio_entity_atom_chains.entity_id"),
+                          chains.empty() ? "?"
+                                         : cif_quote(join(chains, ","), "_oeio_entity_atom_chains.auth_asym_ids")});
+    }
+    return t;
+}
 
 std::vector<Row> owned_rows(const Structure& s, const std::string& category) {
     std::vector<Row> rows = build_owned(s, category);
