@@ -407,6 +407,32 @@ std::vector<std::string> strands_after_move(const std::vector<std::string>& list
     return out;
 }
 
+/// Chain identifiers of the SEQRES records in \p pairs (PDB column 12; the
+/// pair's value starts at column 7).
+std::set<std::string> seqres_chains(const std::vector<PdbRecord>& pairs) {
+    std::set<std::string> out;
+    for (const PdbRecord& p : pairs) {
+        if (trim_tag(p.first) != "SEQRES" || p.second.size() < 6) continue;
+        out.insert(std::string(1, p.second[5]));
+    }
+    return out;
+}
+
+/// Author chains of models[0] holding a residue of any polymer entity.
+std::set<std::string> polymer_atom_chains(const Structure& s) {
+    std::set<std::string> polymers;
+    for (const Entity& e : s.entities) {
+        if (is_polymer_entity(e)) polymers.insert(e.id);
+    }
+    std::set<std::string> out;
+    for (const Chain& c : s.models[0].chains) {
+        for (const Residue& r : c.residues) {
+            if (polymers.count(r.entity_id) != 0) out.insert(c.auth_id);
+        }
+    }
+    return out;
+}
+
 /// The records of \p records tagged \p tag (COMPND or SOURCE), as logical records.
 std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, const std::string& tag) {
     std::vector<PdbRecord> family;
@@ -1136,8 +1162,10 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     EntityChains recorded;
     // The rule counts an entity's atom chains, which needs every residue's
     // entity membership: a molecule with any residue lacking label ids keeps
-    // the earlier behaviour, as a block without the category does.
-    if (parsed && all_labelled(built)) recorded = parsed->entity_atom_chains();
+    // the earlier behaviour, as a block without the category does. The pass-2
+    // seed below needs the same membership to tell atomless chains apart.
+    const bool fully_labelled = all_labelled(built);
+    if (parsed && fully_labelled) recorded = parsed->entity_atom_chains();
     for (Entity& e : s.entities) {
         if (!is_polymer_entity(e) || !e.compnd.empty()) continue;
         listed[e.id] = e.strand_ids;
@@ -1185,9 +1213,32 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
         }
         clear_mapped_families(s);
         // Without COMPND CHAIN lists, SEQRES finds its entity through the
-        // chains whose atoms belong to it.
+        // chains whose atoms belong to it and, for a tokenless entity, through
+        // the chains the block listed for it that hold no polymer atoms but
+        // still have a SEQRES block: without them a sequence on an atomless
+        // strand would find no entity (spec 10.3). A chain dropped from SEQRES
+        // is not seeded, so it stays dropped. The extra seed applies only to
+        // a fully labelled molecule: until label ids are derived again,
+        // atom_chains finds no atoms for unlabelled residues, so every listed
+        // chain would look atomless.
+        std::set<std::string> sequenced;
+        std::set<std::string> occupied;
+        if (fully_labelled) {
+            sequenced = seqres_chains(pairs);
+            occupied = polymer_atom_chains(s);
+        }
         for (Entity& e : s.entities) {
-            if (is_polymer_entity(e)) e.strand_ids = atom_chains(s, e.id);
+            if (!is_polymer_entity(e)) continue;
+            std::vector<std::string> seed = atom_chains(s, e.id);
+            const auto list = listed.find(e.id);
+            if (fully_labelled && list != listed.end()) {
+                for (const std::string& c : list->second) {
+                    if (occupied.count(c) == 0 && sequenced.count(c) != 0 &&
+                        std::find(seed.begin(), seed.end(), c) == seed.end())
+                        seed.push_back(c);
+                }
+            }
+            e.strand_ids = seed;
         }
         from_pdb_records(pairs, s);
         // Entities the block lacks come from what pass 2 edited (the other

@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OEMol's MMCIF block now records which chains held the atoms when it was
   written, and the strand list is rebuilt from it: C. Blocks written by
   0.7.2 and earlier keep the previous behaviour.
+- **Sequences on chains without atoms survive an edit.** When another PDB
+  pair of an OEMol was edited, a polymer entity with no COMPND tokens whose
+  SEQRES chain held no atoms lost its sequence: a new entity took the chain,
+  or, next to another polymer, every entity's sequence was dropped. The
+  sequence now stays with the entity that listed the chain.
 
 ## [0.7.2] - 2026-12-04
 

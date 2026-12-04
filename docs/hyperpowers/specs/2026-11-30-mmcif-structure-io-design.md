@@ -1364,6 +1364,9 @@ now (`atom_chains`), each in the order it is written or found.
     (the chain identifier of a SEQRES record), in L's order. Entities with
     COMPND tokens keep N, as now. A chain the caller dropped from SEQRES is
     not seeded, so `PassthroughCompndDroppedSeqresChainStaysDropped` holds.
+    As for the previous item, a molecule with a residue lacking label ids
+    keeps the earlier seed, since the chains holding an entity's atoms are
+    not known until its label ids are derived again.
     `restore_family`'s check for sequenced entities then restores L as
     before; a sequenced entity whose atoms moved from A to C while SEQRES
     still names A and C keeps A,C, A being an atomless strand with a

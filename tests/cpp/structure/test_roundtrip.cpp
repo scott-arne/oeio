@@ -1194,6 +1194,122 @@ ATOM 4 C CA . ALA B 2 1 ? 10.458 0.000 0.000 1.00 10.00 ? 6 ALA B CA 1
     EXPECT_EQ(first->strand_ids, (Strands{"A"})) << text;
 }
 
+/// The atom_site loop of MINIMAL_ATOMS, with the rows \p rows.
+std::string atom_site_with(const std::string& rows) {
+    return R"(loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.pdbx_formal_charge
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+)" + rows;
+}
+
+const char* const PASSTHROUGH_COMPND = R"(_oeio_structure.compnd_absent yes
+loop_
+_oeio_pdb_record.ordinal
+_oeio_pdb_record.tag
+_oeio_pdb_record.value
+1 COMPND '    LYSOZYME FROM AN OLDER PROGRAM'
+)";
+
+/// A sequenced tokenless entity with no atoms: SEQRES must still find it on
+/// pass 2, so it keeps its sequence and no new entity takes its chain.
+TEST(Roundtrip, AtomlessTokenlessEntityKeepsItsSequence) {
+    const std::string cif = std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'TEST PROTEIN'
+2 water WATER
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id A
+_entity_poly_seq.entity_id 1
+_entity_poly_seq.num 1
+_entity_poly_seq.mon_id GLY
+)") + PASSTHROUGH_COMPND +
+                            atom_site_with("HETATM 1 O O  . HOH B 2 . ? 5.000 0.000 0.000 0.50 20.00 ? 101 HOH A O 1\n");
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    ASSERT_EQ(record_lines(s, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    1  GLY"}));
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    const auto polymers = std::count_if(back.entities.begin(), back.entities.end(),
+                                        [](const Entity& e) { return e.type == "polymer"; });
+    EXPECT_EQ(polymers, 1) << text;
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].id, "1") << text;
+    EXPECT_EQ(back.entities[0].sequence, (std::vector<std::string>{"GLY"})) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (Strands{"A"})) << text;
+}
+
+/// The same entity next to a polymer that holds atoms: SEQRES used to pass
+/// through as text, and both entities lost their sequences.
+TEST(Roundtrip, AtomlessTokenlessEntityBesidePolymerKeepsBothSequences) {
+    const std::string cif = std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'TEST PROTEIN'
+2 water WATER
+3 polymer OTHER
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A
+3 'polypeptide(L)' B
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 GLY
+3 1 ALA
+)") + PASSTHROUGH_COMPND +
+                            atom_site_with("ATOM   2 N N  . ALA C 3 1 ? 0.000 0.000 0.000 1.00 10.00 ? 1 ALA B N  1\n"
+                                           "HETATM 1 O O  . HOH B 2 . ? 5.000 0.000 0.000 0.50 20.00 ? 101 HOH A O 1\n");
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    std::map<std::string, std::vector<std::string>> sequences;
+    for (const Entity& e : back.entities) {
+        if (e.type == "polymer") sequences[e.id] = e.sequence;
+    }
+    EXPECT_EQ(sequences, (std::map<std::string, std::vector<std::string>>{{"1", {"GLY"}}, {"3", {"ALA"}}})) << text;
+}
+
+/// An entity listed A,C with atoms only on A keeps its sequence and both
+/// chains through pass 2.
+TEST(Roundtrip, TokenlessEntityWithAtomlessSeqresStrandKeepsItsSequence) {
+    const Structure s = MmcifDocument(passthrough_compnd_with_seqres("A,C"), "t").read_block(0);
+    ASSERT_EQ(record_lines(s, "SEQRES"),
+              (std::vector<std::string>{"SEQRES   1 A    1  GLY", "SEQRES   1 C    1  GLY"}));
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].sequence, (std::vector<std::string>{"GLY"})) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (Strands{"A", "C"})) << text;
+    EXPECT_EQ(record_lines(back, "SEQRES"), record_lines(s, "SEQRES")) << text;
+}
+
 /// A family the block holds partly typed and partly as passthrough records
 /// keeps both through the pairs pass while unedited.
 TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {
