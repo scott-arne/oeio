@@ -185,9 +185,11 @@ binary-safe typemaps (`swig/oeio.i`, `%typemap(in) const oeio::Bytes&` and
   `OEMolBase&` overload for an `OEGraphMol`; a `false` return is a decode
   failure.
 - On the Python side the same pair is Python OEChem's
-  `oechem.OEWriteMolToBytes(oechem.OEFormat_OEB, 0, False, mol)` and
-  `oechem.OEReadMolFromBytes(mol, oechem.OEFormat_OEB, 0, False, data)`,
-  which select the overload from the molecule's class.
+  `oechem.OEWriteMolToBytes(oechem.OEFormat_OEB, False, mol)` and
+  `oechem.OEReadMolFromBytes(mol, oechem.OEFormat_OEB, False, data)`,
+  which select the overload from the molecule's class. These are the
+  no-flavor forms, matching the C++ calls above; a plan-time probe found the
+  flavor-`0` forms accepted too and producing identical bytes.
 
 - `_ReaderHandle.next_oeb(kind)`: read the next record into a local molecule
   through `source_->next(mol)`, encode it, return the bytes; return `None` at

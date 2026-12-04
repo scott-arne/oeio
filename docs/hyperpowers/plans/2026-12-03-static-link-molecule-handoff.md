@@ -328,6 +328,11 @@ class TestReadHandoff:
         holder = mol.GetActive() if kind == "mc" else mol
         assert oechem.OEGetSDData(holder, "foo") == "bar"
 
+    def test_next_oeb_mc_keeps_every_conformer(self, multiconf_oeb):
+        reader = oeio.read(multiconf_oeb)
+        mol = _decode(reader._handle.next_oeb("mc"), oechem.OEMol)
+        assert (mol.GetTitle(), mol.NumConfs()) == ("ethanol_mc", 3)
+
     def test_next_oeb_returns_none_at_end_of_stream(self, tmp_path):
         reader = oeio.read(_tagged_sdf(tmp_path))
         assert reader._handle.next_oeb("graph") is not None
@@ -372,6 +377,27 @@ class TestWriteHandoff:
         with oechem.oemolistream(path) as ifs:
             back = next(iter(ifs.GetOEGraphMols()))
         assert (back.GetTitle(), oechem.OEGetSDData(back, "foo")) == ("ethanol", "bar")
+
+    def test_append_oeb_mc_keeps_every_conformer_and_its_data(self, tmp_path):
+        # Built in Python, not read through oeio, so only Python's OEChem has
+        # touched it before the hand-off.
+        mol = oechem.OEMol()
+        oechem.OESmilesToMol(mol, "CCO")
+        coords = oechem.OEFloatArray(mol.NumAtoms() * 3)
+        mol.GetCoords(coords)
+        mol.NewConf(coords)
+        mol.NewConf(coords)
+        for i, conf in enumerate(mol.GetConfs()):
+            conf.SetTitle(f"conf{i}")
+            oechem.OESetSDData(conf, "index", str(i))
+        out = str(tmp_path / "out.oeb")
+        with oeio.write(out) as writer:
+            assert writer.append_oeb(_encode(mol), "mc") is True
+        with oechem.oemolistream(out) as ifs:
+            back = oechem.OEMol()
+            assert oechem.OEReadMolecule(ifs, back)
+        assert [(c.GetTitle(), oechem.OEGetSDData(c, "index")) for c in back.GetConfs()] == [
+            ("conf0", "0"), ("conf1", "1"), ("conf2", "2")]
 
     def test_append_oeb_rejects_bytes_that_are_not_oeb(self, tmp_path):
         with oeio.write(str(tmp_path / "out.sdf")) as writer:
@@ -519,7 +545,15 @@ public:
     }
 
     /// \brief The molecule, for sources, sinks and serializers.
-    OEChem::OEMolBase& Mol() { return mc_ ? mc_->SCMol() : graph_->SCMol(); }
+    ///
+    /// For "mc" this is the OEMCMolBase itself seen through its OEMolBase
+    /// base, the same object a Python OEMol hands over on a shared build:
+    /// sources and sinks dynamic_cast it back to OEMCMolBase, so conformers
+    /// and their titles and data are kept.
+    OEChem::OEMolBase& Mol() {
+        if (mc_) return static_cast<OEChem::OEMolBase&>(mc_->MCMol());
+        return graph_->SCMol();
+    }
 
     /// \brief Encode the molecule as OEB.
     /// \throws FormatError When OEChem cannot encode it.
@@ -1484,15 +1518,15 @@ git commit -m "fix: hand molecules across as OEB in the serializers and drop the
 
 ### Task 5: Windows wheel job on every push
 
-**Risk tier:** standard — changes when the release workflow's jobs run; a wrong condition could skip a release job on a tag.
+**Risk tier:** high — security surface: it lets pull-request code run in a job that holds `id-token: write` and GCP credentials for the OpenEye SDK and license, and a wrong condition could also skip a release job on a tag.
 
 **Depends on:** none
 
 **Files:**
-- Modify: `.github/workflows/build-wheels.yml` (triggers at 3-6; job headers of `build-linux` at 29, `build-macos` at 211, `collect-wheels` at 414, `abi3-smoke` at 446)
+- Modify: `.github/workflows/build-wheels.yml` (triggers at 3-6; job headers of `build-linux` at 29, `build-macos` at 211, `build-windows` at 318, `collect-wheels` at 414, `abi3-smoke` at 446)
 
 **Interfaces:**
-- Produces: workflow triggers `pull_request` and `push` to `master`; `build-windows` runs on every trigger; the other build and collection jobs run only on `v*` tags or manual dispatch; `publish` unchanged.
+- Produces: workflow triggers `pull_request` and `push` to `master`; `build-windows` runs on every trigger except a pull request from a fork; the other build and collection jobs run only on `v*` tags or manual dispatch; `publish` unchanged.
 
 **Mirror:** `.github/workflows/build-wheels.yml:493-498` (`publish`'s `if:` form).
 
@@ -1513,8 +1547,8 @@ with:
 # Tags and manual runs build and test every wheel. Pull requests and pushes to
 # master build only the Windows wheel: it is the one static OpenEye link, so
 # it is where static-only bugs show up, and they used to surface only in a
-# release build. Pull requests from forks lack the GCP credentials the job
-# needs; every branch here is pushed by the owner.
+# release build. build-windows authenticates to GCP, so it runs only for
+# pull requests from branches of this repository (see its if:).
 on:
   push:
     tags: ['v*']
@@ -1531,12 +1565,45 @@ Add this line as the first key under each of `build-linux:`, `build-macos:`, `co
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
 ```
 
-Leave `build-windows` without an `if:` and leave `publish`'s `if: startsWith(github.ref, 'refs/tags/v')` as it is.
+Under `build-windows:`, add as its first key (indented four spaces, directly below the job name):
+
+```yaml
+    # GitHub gives a fork's pull request no secrets and no id-token, so the
+    # GCP login would fail; skip the job instead. Pull requests from this
+    # repository's own branches run it with the credentials, and only the
+    # owner pushes those branches.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+```
+
+Leave `publish`'s `if: startsWith(github.ref, 'refs/tags/v')` as it is.
 
 - [ ] **Step 3: Validate**
 
-Run: `"$PYTHON" -c "import yaml; w = yaml.safe_load(open('.github/workflows/build-wheels.yml')); jobs = w['jobs']; print(sorted(w[True])); print({k: v.get('if') for k, v in jobs.items()})"`
-Expected: `['pull_request', 'push', 'workflow_dispatch']` (PyYAML reads the `on` key as `True`), then a mapping where `build-linux`, `build-macos`, `collect-wheels` and `abi3-smoke` carry the tag-or-dispatch condition, `build-windows` maps to `None`, and `publish` keeps `startsWith(github.ref, 'refs/tags/v')`.
+Run: `grep -n -e '^on:' -e '^  push:' -e '^    tags:' -e '^    branches:' -e '^  pull_request:' -e '^  workflow_dispatch:' -e '^  [a-z0-9-]*:$' -e '^    if:' .github/workflows/build-wheels.yml`
+Expected: exactly these lines, in this order (line numbers omitted here):
+
+```text
+on:
+  push:
+    tags: ['v*']
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  build-linux:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+  build-macos:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+  build-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+  collect-wheels:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+  abi3-smoke:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+```
+
+Any extra or missing line is a defect in the edit (or a key this check did not expect; report it).
 If `actionlint` is on `PATH`, also run `actionlint .github/workflows/build-wheels.yml` and expect no output.
 
 - [ ] **Step 4: Commit**
