@@ -1260,6 +1260,45 @@ _entity_poly_seq.mon_id GLY
     EXPECT_EQ(back.entities[0].strand_ids, (Strands{"A"})) << text;
 }
 
+/// The same fixture once every atom is deleted: the molecule has no residues,
+/// so none lacks label ids and the entity still finds its chain on pass 2
+/// instead of a second entity taking the SEQRES chain.
+TEST(Roundtrip, AtomlessTokenlessEntityWithoutAnyAtomsKeepsItsSequence) {
+    const std::string cif = std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'TEST PROTEIN'
+2 water WATER
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id A
+_entity_poly_seq.entity_id 1
+_entity_poly_seq.num 1
+_entity_poly_seq.mon_id GLY
+)") + PASSTHROUGH_COMPND +
+                            atom_site_with("HETATM 1 O O  . HOH B 2 . ? 5.000 0.000 0.000 0.50 20.00 ? 101 HOH A O 1\n");
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    ASSERT_EQ(record_lines(s, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    1  GLY"}));
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    // The reader cannot produce an atom-free model, so delete the atoms here.
+    std::vector<OEChem::OEAtomBase*> atoms;
+    for (OESystem::OEIter<OEChem::OEAtomBase> a = mol.GetAtoms(); a; ++a) atoms.push_back(&*a);
+    for (OEChem::OEAtomBase* a : atoms) mol.DeleteAtom(a);
+    ASSERT_EQ(mol.NumAtoms(), 0u);
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    // A block with no atoms has no coordinate block, so the reader cannot take
+    // it back; the entity, strand and sequence rows are checked in the text.
+    EXPECT_NE(text.find("\n1 polymer 'TEST PROTEIN'\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("_entity_poly.pdbx_strand_id A\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("_entity_poly_seq.entity_id 1\n"), std::string::npos) << text;
+    EXPECT_EQ(text.find("3 polymer"), std::string::npos) << text;
+    EXPECT_EQ(text.find("\n3 "), std::string::npos) << text;
+}
+
 /// The same entity next to a polymer that holds atoms: SEQRES used to pass
 /// through as text, and both entities lost their sequences.
 TEST(Roundtrip, AtomlessTokenlessEntityBesidePolymerKeepsBothSequences) {

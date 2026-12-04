@@ -894,10 +894,12 @@ bool any_labelled(const Built& b) {
     });
 }
 
+/// True when no residue lacks label ids. A molecule with no residues has none
+/// that lack them, so it counts as fully labelled.
 bool all_labelled(const Built& b) {
-    return !b.labelled.empty() && std::all_of(b.labelled.begin(), b.labelled.end(), [](const std::vector<bool>& c) {
-               return std::find(c.begin(), c.end(), false) == c.end();
-           });
+    return std::all_of(b.labelled.begin(), b.labelled.end(), [](const std::vector<bool>& c) {
+        return std::find(c.begin(), c.end(), false) == c.end();
+    });
 }
 
 // --- components -------------------------------------------------------------------------------
