@@ -169,6 +169,38 @@
   split values the block holds whole. Rejected: escaping or rewriting the
   value in the PDB view (no PDB reader would undo it), and dropping the
   family from the PDB view (other tools lose the entity names).
+- **A tokenless unsequenced entity's atom chains travel in the OEMol
+  block.** Added in the third backlog round (section 10.3). Such an entity
+  has no COMPND CHAIN list and no SEQRES, so only the block's
+  `pdbx_strand_id` names its atomless strands, and the block omits the
+  atoms, so nothing tells an unedited entity from one whose atoms moved
+  between two listed chains. `_oeio_entity_atom_chains` records, in the
+  OEMol's block only, the chains holding each such entity's atoms when the
+  block was written, for every such entity, so a block without it is one
+  0.7.2 or older wrote and keeps the earlier rule. Rejected: comparing
+  against data the block already holds (no category records atom chains,
+  and a residue keeps its label asym id when its author chain changes);
+  writing the category only where the lists differ, the usual `_oeio_`
+  convention (a 0.7.2 OEB of an entity listed A,C with atoms on A would
+  then lose C on its next edit); a fingerprint in `_oeio_structure` (it
+  tells that something moved, not which listed strands were atomless).
+- **Pass 2 seeds SEQRES ownership from the block's atomless strands.**
+  Added in the third backlog round (section 10.3). A tokenless polymer
+  entity's strand ids are seeded, before SEQRES is parsed, with its atom
+  chains plus the block's listed chains that hold no polymer atoms and still
+  have a SEQRES block, so a sequence on an atomless strand finds its entity.
+  Rejected: changing `assign_sequences`' new-entity branch (with several
+  atomless entities it cannot tell which one a chain belongs to, and it
+  does not reach the cases where the whole SEQRES group passes through).
+- **The static-build bridge is superseded by the OEB hand-off.** Added in
+  the third backlog round. Release 0.7.2 replaced the PDB-pair and MMCIF
+  block bridge of the decision "Static (Windows) builds bridge PDB pairs and
+  the MMCIF block across the two OpenEye registries" with the molecule
+  hand-off of `docs/hyperpowers/specs/2026-12-03-static-link-molecule-handoff-design.md`:
+  on a static link every molecule crosses between C++ and Python as OEB
+  bytes, which carry the PDB pairs and the MMCIF block byte-exact. Section
+  8.6 now points there. Rejected: keeping the bridge description as history
+  (it describes functions that no longer exist).
 
 ## 1. Summary
 
@@ -815,7 +847,9 @@ reader derives from the standard categories, so a `Structure` read from a
 wwPDB block writes none (the six fixtures are checked); the reader sets the
 value each one carries and otherwise derives it. `_oeio_bond` and
 `_oeio_segment` need `_atom_site` and are written only with the atoms (not
-into the OEChem MMCIF block). A `Structure` made by `from_oemol` carries
+into the OEChem MMCIF block). `_oeio_entity_atom_chains` is the reverse: it is
+written only into the OEChem MMCIF block, never with the atoms, and for every
+entity it covers rather than only where the model differs (section 10.3). A `Structure` made by `from_oemol` carries
 `_oeio_bond` whenever the molecule has bonds. Written in this order:
 
 `_oeio_structure` (one row; each item present only when written):
@@ -851,6 +885,7 @@ Other private categories:
 | `_oeio_pdb_record` (ordinal, tag, value, rank_position) | `extra_pdb_records` is not empty: one row per record no adapter decoded (section 7.2) |
 | `_oeio_segment` (model_num, residue_ordinal, segment) | with atoms only: a model's segments differ from the ones the reader derives (section 5.3); one row per written residue that starts a segment |
 | `_oeio_bond` (model_num, atom_id_1, atom_id_2, value_order, pdbx_aromatic_flag) | with atoms only: a model has `Model::bonds`; one row per bond, atoms named by their written `_atom_site.id`, order `sing`/`doub`/`trip`/`quad`, aromatic flag `Y`/`N` |
+| `_oeio_entity_atom_chains` (entity_id, auth_asym_ids) | block only (without atoms): one row for every polymer entity with no COMPND tokens and no sequence; `auth_asym_ids` lists the author chains of models[0] holding its residues, in atom order, comma-separated as `pdbx_strand_id` is, and is null when none does (section 10.3) |
 
 ## 8. Integration
 
@@ -910,38 +945,17 @@ wheel CI. Sandbox builds pass `FETCHCONTENT_SOURCE_DIR_GEMMI`.
 - A test asserts the notice and license files are present in the installed
   package metadata.
 
-### 8.6 Static-build metadata bridge
+### 8.6 Static builds
 
-Applies only when `_NEEDS_DATA_REATTACH` is true (OpenEye linked
-statically, the Windows wheel).
-
-- SWIG helpers, all acting in oeio's own registry:
-  `_bridge_pdb_pairs(mol) -> list[(str, str)]`,
-  `_bridge_mmcif_block(mol) -> str` (empty when absent),
-  `_bridge_apply(mol, pairs, block)` (replaces oeio-registry PDB pairs and
-  MMCIF block), `_bridge_clear(mol)` (removes them).
-- **Read** (every format): after each record, Python adds the C++ pairs with
-  `oechem.OEAddPDBData` and the block with `oechem.OESetMMCIFData` when the
-  Python side has none, then calls `_bridge_clear` so no data stays filed
-  under the other registry's tag, unless the conversion was lossy (see
-  "Bytes that are not UTF-8" below), in which case the oeio-registry copy
-  is kept.
-- **Write** (every format): when Python's pairs and block are the unedited
-  text of the kept oeio-registry copies, Python writes directly. Otherwise,
-  before each record, Python passes its own pairs and block to
-  `_bridge_apply`, writes, then puts the kept copies back with
-  `_bridge_apply` (after an exact read nothing was kept, so this clears),
-  leaving the caller's molecule as it was.
-- **Serialization:** `to_string`/`to_bytes`/`from_string`/`from_bytes` with a
-  `cif`/`mmcif` token go through the C++ oeio adapter on static builds too,
-  wrapped by the same apply/clear and read/clear steps.
-- **Bytes that are not UTF-8:** Python's OEChem registry cannot hold them,
-  so on a read whose conversion into Python's registry is lossy the
-  byte-exact oeio-registry copy is kept. On write, each Python pair whose
-  normalized text equals the normalized kept pair is written with the kept
-  bytes, so a Python-side edit elsewhere does not turn an untouched byte
-  into U+FFFD. Where kept pairs with different bytes share one text, the
-  record cannot be traced and Python's text is written.
+On a static OpenEye link (the Windows wheel), `_oeio` carries its own OEChem
+beside Python's, and the two key generic data, PDB pairs and the MMCIF block
+included, by different integer tags. Since 0.7.2 every molecule crosses
+between them as OEB bytes, which carry the pairs and the block byte-exact,
+non-UTF-8 bytes included, so the mmCIF handler and the `cif`/`mmcif`
+serialization tokens need nothing of their own on static builds.
+`docs/hyperpowers/specs/2026-12-03-static-link-molecule-handoff-design.md`
+specifies the hand-off; it replaced the PDB-pair and MMCIF block bridge this
+section used to describe (Decisions).
 
 ### 8.7 Python and docs
 
@@ -1057,8 +1071,8 @@ the written file.
 ## 10. Delivery stages
 
 One plan, four stages in dependency order, a fifth added after the
-final review, a sixth for its backlog and a seventh (its own plan) for the
-backlog left after the merge; each stage ends with its tests green and leaves the library
+final review, a sixth for its backlog, and a seventh and an eighth (each its
+own plan) for the backlogs left after merges; each stage ends with its tests green and leaves the library
 releasable (the new handler is registered only in stage 4).
 
 1. **Model and PDB-record codec:** `structure.h`, `structures_equal`,
@@ -1080,6 +1094,9 @@ releasable (the new handler is registered only in stage 4).
 7. **Second backlog round** (added after merge): the entries stage 6 left
    in `BACKLOG.md`, and repository-relative paths in the planning
    documents, section 10.2.
+8. **Third backlog round** (added after the 0.7.2 release): the entries
+   left in `BACKLOG.md`, the two SEQRES defects found while investigating
+   them, and section 8.6, section 10.3.
 
 ### 10.1 Backlog round
 
@@ -1280,6 +1297,82 @@ author's home-directory paths in the same stage.
   cache `<deps-cache>`, a session scratch directory `<scratch>`, a Python
   interpreter `python` and the ruff binary `ruff`. Acceptance: `git grep`
   for the home-directory prefix finds nothing.
+
+### 10.3 Third backlog round
+
+Every entry of `BACKLOG.md` is resolved in this stage, under the rules of
+section 10.1 (each entry removed in the commit that resolves it, the file
+deleted once it is empty), together with two defects the backlog
+investigation found and section 8.6, which still described the removed
+static-build bridge. Terms used below, for a polymer entity with no COMPND
+tokens (a tokenless entity): L is the block's strand list
+(`_entity_poly.pdbx_strand_id`), R the chains `_oeio_entity_atom_chains`
+recorded for it, and N the author chains of models[0] holding its residues
+now (`atom_chains`), each in the order it is written or found.
+
+- **Tokenless unsequenced entities and moved atoms.** Verified on 0.7.2: an
+  entity with no sequence listed on A,C whose atoms the caller moves from A
+  to C is written with strand ids A,C, A then being an atomless strand,
+  whether or not another PDB pair is edited (pass 1 lets the block win;
+  pass 2's `agrees` check accepts C as a subset of A,C).
+  - The writer adds `_oeio_entity_atom_chains` to the OEChem MMCIF block
+    (`write_mmcif_block` with `include_atoms` false), one row for every
+    tokenless polymer entity with no sequence, R being its N at write time
+    (null when it has no atoms). mmCIF files never carry the category
+    (section 7.3). `ParsedMetadata` gains an accessor returning the rows by
+    entity id.
+  - When the block has a row for such an entity, its strand ids become:
+    each chain of L that is not in R or is in N, in L's order, followed by
+    each chain of N that is not in L, in atom order. An unedited entity
+    (N equal to R) keeps L; listed A,C and moved from A to C gives C;
+    listed A,C,D with D atomless and moved from A to C gives C,D. The rule
+    runs in pass 1, right after the block is read, and in pass 2 in place
+    of `restore_family`'s `agrees` check for these entities, so the result
+    does not depend on whether another pair was edited.
+  - A block without the category (written by 0.7.2 or older) and an entity
+    without a row keep the earlier behaviour. Entities with COMPND tokens
+    (their CHAIN list vouches for the strands) and entities with a sequence
+    (the SEQRES pairs name their strands; next item) are not covered.
+  - Tests (gtest, the pattern of `tests/cpp` round-2 restore tests, pass 2
+    forced by an added pair of another family where stated): the move A to
+    C with a forced pass 2 and without one, each writing strand ids C; the
+    A,C,D case writing C,D; an unedited round trip keeping A,C; a block
+    with the category removed (as 0.7.2 wrote it) keeping the earlier
+    result A,C; a written mmCIF file holding no `_oeio_entity_atom_chains`.
+- **SEQRES chains of tokenless entities without atoms.** Verified on 0.7.2:
+  before pass 2 parses SEQRES it sets each polymer entity's strand ids to
+  N (`from_oemol`), so a SEQRES chain that holds no atoms has no owner
+  among the tokenless entities. With no other entity holding strand ids,
+  `assign_sequences` creates a new entity for it, and the block's entity
+  later gets the same chain back from `restore_family`, so two entities
+  claim one chain and the block's entity loses its sequence; with another
+  entity holding strand ids, the whole SEQRES group passes through as text
+  and every entity loses its sequence. Both happen for an atomless
+  sequenced entity and for one listed A,C with atoms only on A.
+  - Before SEQRES is parsed, a tokenless polymer entity's strand ids are
+    seeded with N followed by each chain of L that holds no polymer atoms
+    of any entity and still has a SEQRES block in the molecule's PDB pairs
+    (the chain identifier of a SEQRES record), in L's order. Entities with
+    COMPND tokens keep N, as now. A chain the caller dropped from SEQRES is
+    not seeded, so `PassthroughCompndDroppedSeqresChainStaysDropped` holds.
+    `restore_family`'s check for sequenced entities then restores L as
+    before; a sequenced entity whose atoms moved from A to C while SEQRES
+    still names A and C keeps A,C, A being an atomless strand with a
+    sequence, as the unedited SEQRES pairs say.
+  - Tests (gtest, pass 2 forced by an added pair of another family): an
+    atomless tokenless entity with a SEQRES-only chain keeps its sequence
+    and no new entity appears; the same next to a polymer entity holding
+    atoms keeps both sequences; an entity listed A,C with atoms only on A
+    keeps its sequence and strand ids A,C.
+- **The `restore_family` summary.** Its doc comment lists the polymer
+  strand ids among the values always restored; it says instead that they
+  come back for a tokenless entity only under the conditions the inline
+  comment gives (and, after this round, the rule above for unsequenced
+  entities with a recorded row).
+- **Section 8.6.** Rewritten to point at the OEB hand-off that replaced the
+  static-build bridge in 0.7.2 (Decisions).
+- **CHANGELOG.md.** An `[Unreleased]` Fixed entry names the two behaviour
+  fixes; no release is part of this stage.
 
 ## 11. Out of scope
 
