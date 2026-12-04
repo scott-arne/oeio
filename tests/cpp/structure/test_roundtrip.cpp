@@ -1349,6 +1349,58 @@ TEST(Roundtrip, TokenlessEntityWithAtomlessSeqresStrandKeepsItsSequence) {
     EXPECT_EQ(record_lines(back, "SEQRES"), record_lines(s, "SEQRES")) << text;
 }
 
+/// The pass-2 seed that gives a tokenless sequenced entity its SEQRES-only
+/// atomless chains needs every residue's entity membership. With one residue
+/// lacking label ids, the molecule is partly labelled, so the earlier seed
+/// (the chains holding the entity's atoms) must apply and chain C stays out.
+TEST(Roundtrip, PartlyUnlabelledMoleculeKeepsTheEarlierSeqresSeed) {
+    const std::string cif = std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'TEST PROTEIN'
+3 polymer OTHER
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A,C
+3 'polypeptide(L)' B
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 GLY
+3 1 ALA
+)") + PASSTHROUGH_COMPND +
+                            atom_site_with("ATOM 1 N N  . GLY A 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 5 GLY A N  1\n"
+                                           "ATOM 2 N N  . ALA B 3 1 ? 9.000 0.000 0.000 1.00 10.00 ? 6 ALA B N  1\n");
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    ASSERT_EQ(record_lines(s, "SEQRES"),
+              (std::vector<std::string>{"SEQRES   1 A    1  GLY", "SEQRES   1 B    1  ALA", "SEQRES   1 C    1  GLY"}));
+
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue res = OEChem::OEAtomGetResidue(atom);
+        if (std::string(res.GetName()) != "ALA") continue;
+        res.SetEntityID("");
+        OEChem::OEAtomSetResidue(atom, res);
+    }
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    const auto first = std::find_if(back.entities.begin(), back.entities.end(),
+                                    [](const Entity& e) { return e.id == "1"; });
+    ASSERT_NE(first, back.entities.end()) << text;
+    // The earlier seed leaves chain C without an entity, so SEQRES stays
+    // passthrough text and the entity keeps the block's strands but no
+    // sequence; the full seed would have typed the sequence.
+    EXPECT_EQ(first->strand_ids, (Strands{"A", "C"})) << text;
+    EXPECT_TRUE(first->sequence.empty()) << text;
+}
+
 /// A family the block holds partly typed and partly as passthrough records
 /// keeps both through the pairs pass while unedited.
 TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {

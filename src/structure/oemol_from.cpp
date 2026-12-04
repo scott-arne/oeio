@@ -389,8 +389,8 @@ using EntityChains = std::map<std::string, std::vector<std::string>>;
 /// pdbx_strand_id) that held no atoms when the block was written (not in
 /// \p recorded) or still holds them (in \p now), in listed order, then each
 /// chain of \p now that neither the block listed nor held the atoms when it
-/// was written. A chain whose atoms moved away is
-/// dropped; an atomless strand stays.
+/// was written. A chain whose atoms moved away is dropped; an atomless
+/// strand stays.
 std::vector<std::string> strands_after_move(const std::vector<std::string>& listed,
                                             const std::vector<std::string>& recorded,
                                             const std::vector<std::string>& now) {
@@ -477,10 +477,11 @@ void restore_family(Structure& s, const Structure& block, bool is_compnd, const 
         // ids are another matter without tokens, since then no CHAIN list
         // vouches for them: pass 2 took them from the chains holding the
         // entity's atoms and, for a sequenced entity, the SEQRES blocks that
-        // matched those chains exactly. The block's come back only while
-        // they still name every such chain and, when SEQRES named them all,
-        // no other; otherwise the caller moved or dropped a chain, and the
-        // block's list would write it back.
+        // matched those chains exactly or the listed atomless chains seeded
+        // for them. The block's come back only while they still name every
+        // such chain and, when SEQRES named them all, no other; otherwise the
+        // caller moved or dropped a chain, and the block's list would write
+        // it back.
         e.compnd = b.compnd;
         e.description = b.description;
         const auto named = [&b](const std::string& chain) {
@@ -1158,7 +1159,9 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     // The block's strand lists of tokenless polymer entities, before anything
     // below changes them, and the atom chains the block recorded for the
     // unsequenced ones (spec 10.3). A recorded entity gets its strand ids from
-    // the rule now, so the result does not depend on whether pass 2 runs.
+    // the rule now, so the result does not depend on whether pass 2 runs,
+    // unless pass 2 re-parses an edited COMPND family (the entity then keeps
+    // the pass-2 seed).
     const bool unlabelled = !any_labelled(built);
     EntityChains listed;
     EntityChains recorded;
@@ -1261,16 +1264,17 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     }
 
     if (stale) drop_derived_entity_records(s);
-    // Rederived label ids are final: deriving them again from the block's
-    // entities could differ (a described derived entity reserves its id).
     // assign_label_ids adds every polymer chain with atoms to its entity's
     // strand ids; a recorded entity's list was decided by strands_after_move
-    // (or pass 2) and must not regain a chain the rule left out.
-    std::map<std::string, std::vector<std::string>> decided;
+    // (in pass 1 or restore_family) and must not regain a chain the rule
+    // left out.
+    EntityChains decided;
     for (const Entity& e : s.entities) {
         if (is_polymer_entity(e) && e.compnd.empty() && e.sequence.empty() && recorded.count(e.id) != 0)
             decided[e.id] = e.strand_ids;
     }
+    // Rederived label ids are final: deriving them again from the block's
+    // entities could differ (a described derived entity reserves its id).
     assign_label_ids(s, built, rederived, described_components(s, components));
     for (Entity& e : s.entities) {
         const auto d = decided.find(e.id);

@@ -124,6 +124,57 @@ TEST(ToOEMol, BlockRecordsNoAtomChainsForSequencedEntities) {
     EXPECT_EQ(OEChem::OEGetMMCIFData(mol).find("_oeio_entity_atom_chains"), std::string::npos);
 }
 
+TEST(ToOEMol, BlockRecordsNullAtomChainsForAnAtomlessEntity) {
+    // Entity 3 is a tokenless unsequenced polymer listed on D with no atoms.
+    const std::string cif = std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'TEST PROTEIN'
+3 polymer OTHER
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A
+3 'polypeptide(L)' D
+_oeio_structure.compnd_absent yes
+loop_
+_oeio_pdb_record.ordinal
+_oeio_pdb_record.tag
+_oeio_pdb_record.value
+1 COMPND '    LYSOZYME FROM AN OLDER PROGRAM'
+)") + oeio::test::MINIMAL_ATOMS;
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    const auto atomless = std::find_if(s.entities.begin(), s.entities.end(),
+                                       [](const Entity& e) { return e.id == "3"; });
+    ASSERT_NE(atomless, s.entities.end());
+    ASSERT_TRUE(atomless->compnd.empty());
+    ASSERT_TRUE(atomless->sequence.empty());
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const std::string block = OEChem::OEGetMMCIFData(mol);
+    EXPECT_EQ(ParsedMetadata(block).entity_atom_chains(),
+              (std::map<std::string, std::vector<std::string>>{{"1", {"A"}}, {"3", {}}}))
+        << block;
+    EXPECT_NE(block.find("\n3 ?\n"), std::string::npos) << block;
+}
+
+TEST(ToOEMol, BlockRecordsNoAtomChainsForEntitiesWithCompndTokens) {
+    // Without compnd_absent the reader derives COMPND tokens for the entity.
+    std::string cif = tokenless_unsequenced("A,C");
+    const std::string absent = "_oeio_structure.compnd_absent yes\n";
+    ASSERT_NE(cif.find(absent), std::string::npos);
+    cif.replace(cif.find(absent), absent.size(), "");
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    ASSERT_FALSE(s.entities.empty());
+    ASSERT_FALSE(s.entities[0].compnd.empty());
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    EXPECT_EQ(OEChem::OEGetMMCIFData(mol).find("_oeio_entity_atom_chains"), std::string::npos);
+}
+
 TEST(ToOEMol, FlagMatrixEachFlagGatesOnlyItsStep) {
     // 1CRN's wwPDB templates carry no charges, so they add no bonds and only
     // perception decides orders and charges.

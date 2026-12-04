@@ -1330,11 +1330,13 @@ now (`atom_chains`), each in the order it is written or found.
   - When the block has a row for such an entity, its strand ids become:
     each chain of L that is not in R or is in N, in L's order, followed by
     each chain of N that is in neither L nor R (a chain that newly holds
-    atoms), in atom order. An unedited entity (N equal to R) keeps L; listed A,C and moved from A to C gives C;
-    listed A,C,D with D atomless and moved from A to C gives C,D. The rule
-    runs in pass 1, right after the block is read, and in pass 2 in place
-    of `restore_family`'s `agrees` check for these entities, so the result
-    does not depend on whether another pair was edited.
+    atoms), in atom order. An unedited entity (N equal to R) keeps L;
+    listed A,C and moved from A to C gives C; listed A,C,D with D atomless
+    and moved from A to C gives C,D. The rule runs in pass 1, right after
+    the block is read, and in pass 2 in place of `restore_family`'s
+    `agrees` check for these entities, so the result does not depend on
+    whether another pair was edited, unless pass 2 re-parses an edited
+    COMPND family (the entity then keeps the strand ids pass 2 seeded).
   - A block without the category (written by 0.7.2 or older) and an entity
     without a row keep the earlier behaviour. A molecule with any residue
     lacking label ids (derived label ids, section 5.5) keeps it too, since
