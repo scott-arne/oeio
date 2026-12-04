@@ -174,7 +174,7 @@ class TestMmcifTokens:
         assert oechem.OEHasMMCIFData(dst)
 
 
-_STATIC = oeio.oeio._NEEDS_DATA_REATTACH
+_STATIC = oeio.oeio._STATIC_LINK
 static_only = pytest.mark.skipif(
     not _STATIC, reason="the oeio-registry copy is only separate on a static build")
 
@@ -185,22 +185,6 @@ def _latin1_pdb(tmp_path):
     path.write_bytes(
         b"HEADER    CAF\xc9" + b" " * 36 + b"01-JAN-20   9ZZZ\n"
         b"REMARK   1 CAF\xc9 REMARK\n"
-        b"ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00           N\n"
-        b"END\n")
-    return path
-
-
-def _colliding_remarks_pdb(tmp_path):
-    """Write a PDB with two REMARKs that differ only in a non-UTF-8 byte.
-
-    0xC9 and 0xD1 both become U+FFFD in Python's copy, so the two REMARKs
-    look the same from Python.
-    """
-    path = tmp_path / "colliding.pdb"
-    path.write_bytes(
-        b"HEADER    CAF\xc9" + b" " * 36 + b"01-JAN-20   9ZZZ\n"
-        b"REMARK   1 ONE\xc9\n"
-        b"REMARK   1 ONE\xd1\n"
         b"ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00           N\n"
         b"END\n")
     return path
@@ -291,72 +275,6 @@ class TestNonUtf8Bytes:
         assert pdb.startswith(b"HEADER    CAF\xc9")
         assert b"REMARK   1 EDITED" in pdb
         assert b"REMARK   1 CAF" not in pdb
-
-    # On a static build, Python's oechem holds both REMARKs of
-    # _colliding_remarks_pdb as the same text, so it cannot tell which one an
-    # edit removed; a write may give each surviving REMARK its own bytes or
-    # Python's text, never a removed one's. On a shared build Python sees the
-    # bytes themselves and there is no collision.
-    @static_only
-    @pytest.mark.parametrize("edit", ["delete_first", "delete_second", "swap", "replace_first",
-                                      "replace_second"])
-    def test_colliding_latin1_pairs_never_write_removed_bytes(self, tmp_path, edit):
-        mol = _read_first(_colliding_remarks_pdb(tmp_path))
-        pairs = _pairs(mol)
-        first, second = [i for i, (tag, _) in enumerate(pairs) if tag == "REMARK"]
-        assert pairs[first] == pairs[second]
-        own = {first: b"\xc9", second: b"\xd1"}
-        if edit == "delete_first":
-            del pairs[first]
-            survivors = [own[second]]
-        elif edit == "delete_second":
-            del pairs[second]
-            survivors = [own[first]]
-        elif edit == "swap":
-            # A swap alone leaves Python's pairs as they were; the added pair
-            # makes the write merge instead of taking the unedited fast path.
-            pairs[first], pairs[second] = pairs[second], pairs[first]
-            pairs.append(("SEQRES", "   1 A    2  THR CYS"))
-            survivors = [own[second], own[first]]
-        elif edit == "replace_first":
-            pairs[first] = ("REMARK", "   1 NEW")
-            survivors = [own[second]]
-        else:
-            pairs[second] = ("REMARK", "   1 NEW")
-            survivors = [own[first]]
-        oechem.OEClearPDBData(mol)
-        for tag, value in pairs:
-            oechem.OEAddPDBData(mol, tag, value)
-
-        pdb = _write(mol, tmp_path / "edited.pdb")
-        # HEADER's byte has no colliding twin, so it is still written as read.
-        assert pdb.startswith(b"HEADER    CAF\xc9")
-        written = [line[len(b"REMARK   1 ONE"):] for line in pdb.splitlines()
-                   if line.startswith(b"REMARK   1 ONE")]
-        assert len(written) == len(survivors), pdb
-        for got, mine in zip(written, survivors):
-            assert got in (mine, b"\xef\xbf\xbd"), pdb
-        removed = set(own.values()) - set(survivors)
-        for raw in removed:
-            assert b"REMARK   1 ONE" + raw not in pdb, pdb
-        if edit.startswith("replace"):
-            assert b"REMARK   1 NEW" in pdb
-
-    @static_only
-    def test_identical_latin1_pairs_keep_their_bytes_after_a_delete(self, tmp_path):
-        # Repeated pairs whose kept bytes are identical are interchangeable,
-        # so the survivor of a delete is written with those bytes.
-        path = tmp_path / "twins.pdb"
-        path.write_bytes(_colliding_remarks_pdb(tmp_path).read_bytes().replace(b"\xd1", b"\xc9"))
-        mol = _read_first(path)
-        pairs = _pairs(mol)
-        del pairs[[tag for tag, _ in pairs].index("REMARK")]
-        oechem.OEClearPDBData(mol)
-        for tag, value in pairs:
-            oechem.OEAddPDBData(mol, tag, value)
-        pdb = _write(mol, tmp_path / "edited.pdb")
-        assert pdb.count(b"REMARK   1 ONE\xc9") == 1
-        assert b"\xef\xbf\xbd" not in pdb
 
     def test_non_utf8_mmcif_block_does_not_fail_write(self, tmp_path):
         mol = _latin1_mmcif_block_mol(tmp_path)

@@ -939,11 +939,6 @@ public:
                              const std::vector<OESystem::OEScalarGrid*>& grids);
     // As next_grid_tuple, for the hand-off: returns (bytes, grids), or None.
     PyObject* next_grid_tuple_oeb(const std::string& kind);
-    // Enumerate the molecule's C++-set scalar generic data as (name, value)
-    // tuples, with names resolved through oeio's OpenEye tag registry. Lets a
-    // static build hand values back to Python for re-attach under Python's
-    // registry. Returns a new reference to a list.
-    PyObject* generic_data_pairs(OEChem::OEMolBase& mol);
 private:
     _ReaderHandle();
 };
@@ -1076,51 +1071,6 @@ public:
         return Py_BuildValue("(NN)", data, grids);
     }
 
-    /// Enumerate the molecule's scalar generic data as (name, value) tuples.
-    ///
-    /// Names are resolved through THIS module's OpenEye tag registry — the one
-    /// that set the data. When oeio is linked statically, that registry differs
-    /// from the Python oechem module's, so a string tag set from C++ is not
-    /// resolvable by name from Python; the value is physically on the molecule
-    /// but addressed by the other registry's integer. Handing (name, value) back
-    /// lets Python re-attach it under its own registry. Only scalar data
-    /// (int/double/float/bool/string) is surfaced; other data is left untouched.
-    /// Returns a new reference to a Python list of (str, value) tuples.
-    PyObject* generic_data_pairs(OEChem::OEMolBase& mol) {
-        PyObject* lst = PyList_New(0);
-        if (!lst) return NULL;
-        for (OESystem::OEIter<OESystem::OEBaseData> it = mol.GetDataIter(); it; ++it) {
-            const unsigned int tag = it->GetTag();
-            const char* name = OESystem::OEGetTag(tag);
-            if (!name || !name[0]) continue;
-            const void* dtype = it->GetDataType();
-            PyObject* val = NULL;
-            if (dtype == OESystem::OEGetDataType<int>()) {
-                val = PyLong_FromLong(mol.GetIntData(tag));
-            } else if (dtype == OESystem::OEGetDataType<double>()) {
-                val = PyFloat_FromDouble(mol.GetDoubleData(tag));
-            } else if (dtype == OESystem::OEGetDataType<float>()) {
-                val = PyFloat_FromDouble(static_cast<double>(mol.GetFloatData(tag)));
-            } else if (dtype == OESystem::OEGetDataType<bool>()) {
-                val = PyBool_FromLong(mol.GetBoolData(tag) ? 1 : 0);
-            } else if (dtype == OESystem::OEGetDataType<std::string>()) {
-                val = PyUnicode_FromString(mol.GetStringData(tag).c_str());
-            } else {
-                continue;  // non-scalar generic data: leave as-is
-            }
-            if (!val) { Py_DECREF(lst); return NULL; }
-            PyObject* pyname = PyUnicode_FromString(name);
-            if (!pyname) { Py_DECREF(val); Py_DECREF(lst); return NULL; }
-            PyObject* tup = PyTuple_Pack(2, pyname, val);
-            Py_DECREF(pyname);
-            Py_DECREF(val);
-            if (!tup) { Py_DECREF(lst); return NULL; }
-            if (PyList_Append(lst, tup) != 0) { Py_DECREF(tup); Py_DECREF(lst); return NULL; }
-            Py_DECREF(tup);
-        }
-        return lst;
-    }
-
 private:
     std::unique_ptr<MolSource> source_;
 };
@@ -1246,9 +1196,14 @@ _WriterHandle* _open_writer(const std::string& path, const oechem::WriterConfig&
         :raises FormatError: If the format cannot represent the request (e.g.
             a grid-less CUBE write).
         """
+        if _crosses_as_oeb(mol):
+            data, kind = _encode_oeb(mol), _handoff_kind(mol)
+            if not grids:
+                return self.append_oeb(data, kind)
+            return self.append_grids_oeb(data, kind, list(grids))
         if not grids:
-            return _write_bridged(mol, self.append_mol)
-        return _write_bridged(mol, self.append_grids, list(grids))
+            return self.append_mol(mol)
+        return self.append_grids(mol, list(grids))
 %}
 }
 
@@ -1268,17 +1223,14 @@ class FileError(Error):
     """Raised when a file cannot be opened or a reader/writer cannot be created."""
 
 
-def _needs_data_reattach():
-    """True when C++-set generic data must be re-attached under Python's registry.
+def _static_link():
+    """True when ``_oeio`` links OpenEye statically (the Windows wheel).
 
-    On a shared OpenEye link, oeio and Python's ``oechem`` share one
-    ``liboesystem`` tag registry, so data set from C++ is already resolvable by
-    name from Python and re-attaching is unnecessary — skipping it keeps the read
-    hot path free of per-molecule enumeration (measured ~16% faster on a
-    SD-tagged SDF read). On a static link the registries differ and re-attach is
-    required. Unknown builds default to re-attaching (correctness over speed).
-
-    This is evaluated once at import, not per molecule.
+    A static link gives ``_oeio`` its own OEChem beside the one in Python's
+    ``openeye`` package, and the two key generic data by different integer
+    tags. Molecules then cross between them as OEB bytes (see
+    :func:`_encode_oeb`); a shared link passes them directly. Unknown builds
+    count as static (correctness over speed). Evaluated once at import.
     """
     try:
         from . import _build_info
@@ -1287,7 +1239,72 @@ def _needs_data_reattach():
     return getattr(_build_info, "OPENEYE_LIBRARY_TYPE", "STATIC") != "SHARED"
 
 
-_NEEDS_DATA_REATTACH = _needs_data_reattach()
+_STATIC_LINK = _static_link()
+
+_HANDOFF_FAILED = "oeio: static-build molecule hand-off failed"
+
+
+def _handoff_kind(mol):
+    """Return the hand-off kind of ``mol``.
+
+    :param mol: An ``oechem`` molecule.
+    :returns: ``"mc"`` for an ``OEMCMolBase``, ``"graph"`` otherwise.
+    """
+    from openeye import oechem
+
+    return "mc" if isinstance(mol, oechem.OEMCMolBase) else "graph"
+
+
+def _crosses_as_oeb(mol):
+    """Whether a read into or a write of ``mol`` takes the OEB hand-off.
+
+    Only on a static link, and never for a query molecule: query reads and
+    writes keep the direct path, where the C++ source and sink use OEChem's
+    query overloads.
+
+    :param mol: An ``oechem`` molecule.
+    :returns: ``True`` when the molecule crosses as OEB bytes.
+    """
+    if not _STATIC_LINK:
+        return False
+    from openeye import oechem
+
+    return not isinstance(mol, oechem.OEQMolBase)
+
+
+def _encode_oeb(mol):
+    """Encode ``mol`` as OEB with Python's OEChem for the static-build hand-off.
+
+    :param mol: An ``oechem`` molecule.
+    :returns: The OEB bytes.
+    :raises FormatError: If OEChem cannot encode the molecule.
+    """
+    from openeye import oechem
+
+    data = oechem.OEWriteMolToBytes(oechem.OEFormat_OEB, False, mol)
+    if not data:
+        raise FormatError(_HANDOFF_FAILED)
+    return data
+
+
+def _decode_oeb(mol, data):
+    """Decode OEB bytes from ``_oeio``'s OEChem into ``mol`` with Python's OEChem.
+
+    OEChem reports an atomless molecule as a failed read even after decoding
+    its title and data, so a molecule that re-encodes to exactly ``data`` is
+    accepted.
+
+    :param mol: The molecule to fill; its previous contents are replaced.
+    :param data: OEB bytes from a hand-off function.
+    :raises FormatError: If ``data`` is not an OEB molecule.
+    """
+    from openeye import oechem
+
+    if oechem.OEReadMolFromBytes(mol, oechem.OEFormat_OEB, False, data):
+        return
+    if mol.NumAtoms() == 0 and oechem.OEWriteMolToBytes(oechem.OEFormat_OEB, False, mol) == data:
+        return
+    raise FormatError(_HANDOFF_FAILED)
 
 
 def _oechem_text(text):
@@ -1326,7 +1343,7 @@ def _reattach_structure_data(mol):
     cannot hold), they stay as the byte-exact original, and
     :func:`_write_bridged` writes each pair, and the block, from them for as
     long as Python's copy of that pair or block is unedited. Call only when
-    :data:`_NEEDS_DATA_REATTACH`.
+    :data:`_STATIC_LINK`.
 
     :param mol: The molecule just read from C++.
     """
@@ -1394,7 +1411,7 @@ def _write_bridged(mol, write, *args):
     :param args: Further arguments for ``write``.
     :returns: Whatever ``write`` returns.
     """
-    if not _NEEDS_DATA_REATTACH:
+    if not _STATIC_LINK:
         return write(mol, *args)
     from openeye import oechem
 
@@ -1431,30 +1448,51 @@ class Reader:
         self._handle = handle
         self._closed = False
 
-    def _reattach_cpp_data(self, mol):
-        """Make C++-set scalar generic data visible from Python by string tag.
+    def _next_into(self, mol):
+        """Read the next record into ``mol``.
 
-        oeio's C++ readers set typed scalars (e.g. an FCHK ``Total Energy``)
-        through their own OpenEye tag registry. On a shared OpenEye link that is
-        the same registry Python's ``oechem`` uses, so the data already resolves
-        by name and this is a no-op (``HasData`` is already True for each). On a
-        static link the two registries differ, so the value sits on the molecule
-        under the other registry's integer tag and ``GetData("Total Energy")``
-        misses; here each value is surfaced by name (resolved through oeio's
-        registry) and re-attached under Python's registry when not already
-        visible. PDB data pairs and the MMCIF block, which this enumeration
-        does not reach, cross over through :func:`_reattach_structure_data`.
-        Idempotent, so it is safe to call after every read.
-
-        Gated on a shared build (see :func:`_needs_data_reattach`) so the read
-        hot path pays nothing where re-attach would be a no-op.
+        :param mol: The molecule to fill.
+        :returns: ``True`` while records remain, ``False`` at end of stream.
         """
-        if not _NEEDS_DATA_REATTACH:
-            return
-        _reattach_structure_data(mol)
-        for name, value in self._handle.generic_data_pairs(mol):
-            if not mol.HasData(name):
-                mol.SetData(name, value)
+        if not _crosses_as_oeb(mol):
+            return self._handle.next(mol)
+        data = self._handle.next_oeb(_handoff_kind(mol))
+        if data is None:
+            return False
+        _decode_oeb(mol, data)
+        return True
+
+    def _next_grids_into(self, mol, grids):
+        """Read the next record into ``mol`` and up to ``len(grids)`` grids.
+
+        :param mol: The molecule to fill.
+        :param grids: A list of ``oegrid.OEScalarGrid`` filled in place.
+        :returns: The record's grid count, or ``-1`` at end of stream.
+        """
+        if not _crosses_as_oeb(mol):
+            return self._handle.next_grids(mol, grids)
+        record = self._handle.next_grids_oeb(_handoff_kind(mol), grids)
+        if record is None:
+            return -1
+        n, data = record
+        _decode_oeb(mol, data)
+        return n
+
+    def _next_grid_tuple_into(self, mol):
+        """Read the next record into ``mol`` and return all of its grids.
+
+        :param mol: The molecule to fill.
+        :returns: A tuple of ``oegrid.OEScalarGrid``, or ``None`` at end of
+            stream.
+        """
+        if not _crosses_as_oeb(mol):
+            return self._handle.next_grid_tuple(mol)
+        record = self._handle.next_grid_tuple_oeb(_handoff_kind(mol))
+        if record is None:
+            return None
+        data, grids = record
+        _decode_oeb(mol, data)
+        return grids
 
     def __iter__(self):
         from openeye import oechem
@@ -1465,9 +1503,8 @@ class Reader:
         while True:
             if self._closed:
                 raise ValueError("I/O operation on closed reader")
-            if not self._handle.next(mol):
+            if not self._next_into(mol):
                 break
-            self._reattach_cpp_data(mol)
             yield mol
             mol = oechem.OEMol()
 
@@ -1486,9 +1523,8 @@ class Reader:
         if self._closed:
             raise ValueError("I/O operation on closed reader")
         mol = oechem.OEMol()
-        if not self._handle.next(mol):
+        if not self._next_into(mol):
             raise StopIteration
-        self._reattach_cpp_data(mol)
         return mol
 
     def read_into(self, mol, *grids):
@@ -1510,13 +1546,8 @@ class Reader:
         if self._closed:
             raise ValueError("I/O operation on closed reader")
         if not grids:
-            ok = self._handle.next(mol)
-            if ok:
-                self._reattach_cpp_data(mol)
-            return ok
-        n = self._handle.next_grids(mol, list(grids))
-        if n >= 0:
-            self._reattach_cpp_data(mol)
+            return self._next_into(mol)
+        n = self._next_grids_into(mol, list(grids))
         return None if n < 0 else n
 
     def with_grids(self):
@@ -1538,10 +1569,9 @@ class Reader:
             if self._closed:
                 raise ValueError("I/O operation on closed reader")
             mol = oechem.OEMol()
-            grids = self._handle.next_grid_tuple(mol)
+            grids = self._next_grid_tuple_into(mol)
             if grids is None:
                 break
-            self._reattach_cpp_data(mol)
             yield mol, grids
 
     def as_type(self, cls):
@@ -1565,9 +1595,8 @@ class Reader:
         while True:
             if self._closed:
                 raise ValueError("I/O operation on closed reader")
-            if not self._handle.next(mol):
+            if not self._next_into(mol):
                 break
-            self._reattach_cpp_data(mol)
             yield mol
             mol = cls()
 

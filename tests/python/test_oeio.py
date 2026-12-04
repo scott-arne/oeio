@@ -233,6 +233,116 @@ class TestToBytesOEMolData:
         assert mol.GetActive().GetTitle() == "ethanol"
 
 
+class TestReadWriteKinds:
+    """Each molecule kind keeps its data through oeio on shared and static builds."""
+
+    def test_read_into_graphmol_keeps_class_title_and_tags(self, tagged_sdf):
+        import oeio
+
+        mol = oechem.OEGraphMol()
+        with oeio.read(tagged_sdf) as reader:
+            assert reader.read_into(mol) is True
+        assert type(mol) is oechem.OEGraphMol
+        assert (mol.GetTitle(), oechem.OEGetSDData(mol, "foo")) == ("ethanol", "bar")
+
+    def test_sdf_to_oeb_to_sdf_keeps_title_and_every_tag(self, tmp_path):
+        import oeio
+
+        src = tmp_path / "in.sdf"
+        mol = oechem.OEGraphMol()
+        oechem.OESmilesToMol(mol, "CCO")
+        mol.SetTitle("ethanol")
+        oechem.OESetSDData(mol, "foo", "bar")
+        oechem.OESetSDData(mol, "baz", "qux")
+        ofs = oechem.oemolostream(str(src))
+        oechem.OEWriteMolecule(ofs, mol)
+        ofs.close()
+        mid, out = tmp_path / "mid.oeb", tmp_path / "out.sdf"
+        for source, target in [(src, mid), (mid, out)]:
+            with oeio.write(str(target)) as writer:
+                for m in oeio.read(str(source)):
+                    writer.append(m)
+        assert _sd_pairs(out) == [("ethanol", {"foo": "bar", "baz": "qux"})]
+
+    def test_smarts_query_append_writes_atoms_and_title(self, tmp_path):
+        import oeio
+
+        query = oechem.OEQMol()
+        assert oechem.OEParseSmarts(query, "C~C-[O,N]")
+        query.SetTitle("query")
+        out = tmp_path / "query.sdf"
+        with oeio.write(str(out)) as writer:
+            assert writer.append(query) is True
+        lines = out.read_text().splitlines()
+        assert lines[0] == "query"
+        assert lines[3].split()[:2] == ["3", "2"]
+
+    def test_atomless_molecule_append_writes_title_and_tag(self, tmp_path):
+        import oeio
+
+        mol = oechem.OEGraphMol()
+        mol.SetTitle("x")
+        oechem.OESetSDData(mol, "k", "v")
+        out = tmp_path / "atomless.sdf"
+        with oeio.write(str(out)) as writer:
+            assert writer.append(mol) is True
+        text = out.read_text()
+        assert text.splitlines()[0] == "x"
+        assert "<k>\nv\n" in text
+
+
+class TestHandoffRouting:
+    """Molecules cross as OEB only on static builds, and queries never do.
+
+    A behavioural check is not possible for queries: a query read from SDF or
+    OEB has no atom expressions on any build, and OEChem's own writers drop a
+    SMARTS query's expressions, so the routing is what is checked.
+    """
+
+    @pytest.fixture
+    def handoff_calls(self, monkeypatch):
+        import oeio
+
+        calls = []
+
+        def spy(cls, name):
+            original = getattr(cls, name)
+
+            def wrapper(self, *args):
+                calls.append(name)
+                return original(self, *args)
+
+            monkeypatch.setattr(cls, name, wrapper)
+
+        spy(oeio.oeio._ReaderHandle, "next_oeb")
+        spy(oeio.oeio._WriterHandle, "append_oeb")
+        return calls
+
+    @pytest.mark.parametrize("cls", [oechem.OEMol, oechem.OEGraphMol])
+    def test_molecules_cross_as_oeb_only_on_static_builds(self, handoff_calls, tagged_sdf,
+                                                          tmp_path, cls):
+        import oeio
+
+        with oeio.read(tagged_sdf) as reader:
+            mols = list(reader.as_type(cls))
+        with oeio.write(str(tmp_path / "out.sdf")) as writer:
+            writer.append(mols[0])
+        # One record, one end-of-stream read, one write.
+        expected = ["next_oeb", "next_oeb", "append_oeb"] if oeio.oeio._STATIC_LINK else []
+        assert handoff_calls == expected
+
+    def test_queries_never_cross_as_oeb(self, handoff_calls, tagged_sdf, tmp_path):
+        import oeio
+
+        with oeio.read(tagged_sdf) as reader:
+            queries = list(reader.as_type(oechem.OEQMol))
+        assert [q.GetTitle() for q in queries] == ["ethanol"]
+        with oeio.write(str(tmp_path / "out.sdf")) as writer:
+            assert writer.append(queries[0]) is True
+        assert handoff_calls == []
+        assert _sd_pairs(tmp_path / "out.sdf")[0][0] == "ethanol"
+
+
 class TestConfig:
     """ReaderConfig / WriterConfig passed to read() / write() take effect."""
 

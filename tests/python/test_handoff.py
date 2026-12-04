@@ -212,3 +212,22 @@ class TestSerializerHandoff:
     def test_unknown_kind_raises_value_error(self, call):
         with pytest.raises(ValueError, match="unknown molecule kind"):
             call()
+
+
+class TestPythonDecode:
+    def test_decode_accepts_an_atomless_molecule(self):
+        mol = oechem.OEGraphMol()
+        mol.SetTitle("x")
+        oechem.OESetSDData(mol, "k", "v")
+        back = oechem.OEGraphMol()
+        swig._decode_oeb(back, _encode(mol))
+        assert (back.GetTitle(), oechem.OEGetSDData(back, "k")) == ("x", "v")
+
+    def test_decode_rejects_bytes_that_are_not_oeb(self):
+        with pytest.raises(oeio.FormatError, match=HANDOFF_FAILED):
+            swig._decode_oeb(oechem.OEGraphMol(), b"not oeb")
+
+    @pytest.mark.parametrize("cls, kind", [(oechem.OEMol, "mc"), (oechem.OEGraphMol, "graph"),
+                                           (oechem.OEQMol, "graph")])
+    def test_handoff_kind(self, cls, kind):
+        assert swig._handoff_kind(cls()) == kind

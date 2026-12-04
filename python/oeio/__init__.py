@@ -580,7 +580,7 @@ from .oeio import (
     _mol_to_bytes_token,
     _mol_from_bytes_token,
     _resolve_format,
-    _NEEDS_DATA_REATTACH,
+    _STATIC_LINK,
     _reattach_structure_data,
     _write_bridged,
 )
@@ -830,7 +830,7 @@ def to_bytes(mol, format="oeb", flavor=None, gzip=False):
     if _is_mmcif_token(format):
         return _write_bridged(mol, _mol_to_bytes_token, format, fl, bool(gzip))
     fmt = _as_format_code(format)
-    if _NEEDS_DATA_REATTACH:
+    if _STATIC_LINK:
         # Static build: serialize directly through OpenEye's Python oechem so all
         # molecule data (incl. SD tags) round-trips under the one shared registry.
         from openeye import oechem
@@ -862,11 +862,11 @@ def from_bytes(data, format="oeb", flavor=None, gzip=False, mol_type=None):
     if _is_mmcif_token(format):
         if not _mol_from_bytes_token(mol, data, format, fl, bool(gzip)):
             raise FormatError("oeio: failed to parse molecule from bytes")
-        if _NEEDS_DATA_REATTACH:
+        if _STATIC_LINK:
             _reattach_structure_data(mol)
         return mol
     fmt = _as_format_code(format)
-    if _NEEDS_DATA_REATTACH:
+    if _STATIC_LINK:
         # Static build: read directly through oechem (one registry, full fidelity).
         if not oechem.OEIsReadable(fmt):
             raise FormatError("oeio: format is not readable from bytes")
@@ -888,11 +888,11 @@ def from_bytes_into(mol, data, format="oeb", flavor=None, gzip=False):
     fl = 0 if flavor is None else int(flavor)
     if _is_mmcif_token(format):
         ok = _mol_from_bytes_token(mol, data, format, fl, bool(gzip))
-        if ok and _NEEDS_DATA_REATTACH:
+        if ok and _STATIC_LINK:
             _reattach_structure_data(mol)
         return ok
     fmt = _as_format_code(format)
-    if _NEEDS_DATA_REATTACH:
+    if _STATIC_LINK:
         from openeye import oechem
 
         if not oechem.OEIsReadable(fmt):
@@ -916,7 +916,7 @@ def to_string(mol, format, flavor=None):
     if _is_mmcif_token(format):
         return _write_bridged(mol, _mol_to_string_token, format, fl)
     fmt = _as_format_code(format)
-    if _NEEDS_DATA_REATTACH:
+    if _STATIC_LINK:
         # Static build: serialize directly through oechem (full fidelity).
         from openeye import oechem
 
@@ -945,11 +945,11 @@ def from_string(data, format, flavor=None, mol_type=None):
     if _is_mmcif_token(format):
         if not _mol_from_string_token(mol, data, format, fl):
             raise FormatError("oeio: failed to parse molecule from string")
-        if _NEEDS_DATA_REATTACH:
+        if _STATIC_LINK:
             _reattach_structure_data(mol)
         return mol
     fmt = _as_format_code(format)
-    if _NEEDS_DATA_REATTACH:
+    if _STATIC_LINK:
         # Static build: read directly through oechem (one registry, full fidelity).
         if not oechem.OEIsReadable(fmt):
             raise FormatError("oeio: format is not readable from a string")
@@ -970,11 +970,11 @@ def from_string_into(mol, data, format, flavor=None):
     fl = 0 if flavor is None else int(flavor)
     if _is_mmcif_token(format):
         ok = _mol_from_string_token(mol, data, format, fl)
-        if ok and _NEEDS_DATA_REATTACH:
+        if ok and _STATIC_LINK:
             _reattach_structure_data(mol)
         return ok
     fmt = _as_format_code(format)
-    if _NEEDS_DATA_REATTACH:
+    if _STATIC_LINK:
         from openeye import oechem
 
         if not oechem.OEIsReadable(fmt):
