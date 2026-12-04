@@ -1116,6 +1116,84 @@ TEST(Roundtrip, TokenlessUnsequencedUnlabelledMoleculeKeepsOneEntity) {
     EXPECT_EQ(polymers, 1) << text;
 }
 
+/// One recorded tokenless unsequenced polymer entity (1, GLY on chain A) and a
+/// second polymer entity (2, ALA on chain B). When only entity 1's residues
+/// lose their label ids, the molecule is still partly labelled and entity 1's
+/// chain membership is unknown: the earlier behaviour must keep one entity per
+/// block entity and entity 1's strand ids.
+TEST(Roundtrip, TokenlessUnsequencedPartlyUnlabelledMoleculeKeepsOneEntity) {
+    const std::string block = std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'TEST PROTEIN'
+2 polymer 'OTHER PROTEIN'
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A
+2 'polypeptide(L)' B
+_oeio_structure.compnd_absent yes
+loop_
+_oeio_pdb_record.ordinal
+_oeio_pdb_record.tag
+_oeio_pdb_record.value
+1 COMPND '    LYSOZYME FROM AN OLDER PROGRAM'
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.pdbx_formal_charge
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 N N  . GLY A 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 5 GLY A N  1
+ATOM 2 C CA . GLY A 1 1 ? 1.458 0.000 0.000 1.00 10.00 ? 5 GLY A CA 1
+ATOM 3 N N  . ALA B 2 1 ? 9.000 0.000 0.000 1.00 10.00 ? 6 ALA B N  1
+ATOM 4 C CA . ALA B 2 1 ? 10.458 0.000 0.000 1.00 10.00 ? 6 ALA B CA 1
+)");
+    const Structure s = MmcifDocument(block, "t").read_block(0);
+    const auto polymer_count = [](const Structure& st) {
+        return std::count_if(st.entities.begin(), st.entities.end(),
+                             [](const Entity& e) { return e.type == "polymer"; });
+    };
+    ASSERT_EQ(polymer_count(s), 2);
+
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    ASSERT_NE(std::string(OEChem::OEGetMMCIFData(mol)).find("_oeio_entity_atom_chains"), std::string::npos);
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue res = OEChem::OEAtomGetResidue(atom);
+        if (std::string(res.GetName()) != "GLY") continue;
+        res.SetEntityID("");
+        OEChem::OEAtomSetResidue(atom, res);
+    }
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(polymer_count(back), 2) << text;
+    const auto first = std::find_if(back.entities.begin(), back.entities.end(),
+                                    [](const Entity& e) { return e.id == "1"; });
+    ASSERT_NE(first, back.entities.end()) << text;
+    EXPECT_EQ(first->strand_ids, (Strands{"A"})) << text;
+}
+
 /// A family the block holds partly typed and partly as passthrough records
 /// keeps both through the pairs pass while unedited.
 TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {

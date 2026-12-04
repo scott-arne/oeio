@@ -868,6 +868,12 @@ bool any_labelled(const Built& b) {
     });
 }
 
+bool all_labelled(const Built& b) {
+    return !b.labelled.empty() && std::all_of(b.labelled.begin(), b.labelled.end(), [](const std::vector<bool>& c) {
+               return std::find(c.begin(), c.end(), false) == c.end();
+           });
+}
+
 // --- components -------------------------------------------------------------------------------
 
 /// A residue's chemistry: atoms with elements and charges, intra-residue bonds
@@ -1128,10 +1134,10 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     const bool unlabelled = !any_labelled(built);
     EntityChains listed;
     EntityChains recorded;
-    // Without label ids on the residues no atom has an entity yet, so the
-    // membership the rule counts chains by is unknown: such a molecule keeps
+    // The rule counts an entity's atom chains, which needs every residue's
+    // entity membership: a molecule with any residue lacking label ids keeps
     // the earlier behaviour, as a block without the category does.
-    if (parsed && !unlabelled) recorded = parsed->entity_atom_chains();
+    if (parsed && all_labelled(built)) recorded = parsed->entity_atom_chains();
     for (Entity& e : s.entities) {
         if (!is_polymer_entity(e) || !e.compnd.empty()) continue;
         listed[e.id] = e.strand_ids;
