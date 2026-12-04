@@ -1336,7 +1336,10 @@ now (`atom_chains`), each in the order it is written or found.
     of `restore_family`'s `agrees` check for these entities, so the result
     does not depend on whether another pair was edited.
   - A block without the category (written by 0.7.2 or older) and an entity
-    without a row keep the earlier behaviour. Entities with COMPND tokens
+    without a row keep the earlier behaviour. A molecule whose residues carry
+    no label ids (derived label ids, section 5.5) keeps it too, since the
+    entity membership N depends on is not known until the label ids are
+    derived again. Entities with COMPND tokens
     (their CHAIN list vouches for the strands) and entities with a sequence
     (the SEQRES pairs name their strands; next item) are not covered.
   - Tests (gtest, the pattern of `tests/cpp` round-2 restore tests, pass 2

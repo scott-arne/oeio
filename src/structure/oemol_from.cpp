@@ -1125,9 +1125,13 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     // below changes them, and the atom chains the block recorded for the
     // unsequenced ones (spec 10.3). A recorded entity gets its strand ids from
     // the rule now, so the result does not depend on whether pass 2 runs.
+    const bool unlabelled = !any_labelled(built);
     EntityChains listed;
     EntityChains recorded;
-    if (parsed) recorded = parsed->entity_atom_chains();
+    // Without label ids on the residues no atom has an entity yet, so the
+    // membership the rule counts chains by is unknown: such a molecule keeps
+    // the earlier behaviour, as a block without the category does.
+    if (parsed && !unlabelled) recorded = parsed->entity_atom_chains();
     for (Entity& e : s.entities) {
         if (!is_polymer_entity(e) || !e.compnd.empty()) continue;
         listed[e.id] = e.strand_ids;
@@ -1137,7 +1141,6 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     }
     std::map<std::string, std::string> components;
     if (parsed) components = parsed->nonpoly_components();
-    const bool unlabelled = !any_labelled(built);
     const std::vector<PdbRecord> pairs = molecule_pairs(mol);
     // to_oemol left off label ids from_oemol had derived, and the molecule
     // with its block still derives them (the block's labels_derived, which

@@ -1071,6 +1071,51 @@ TEST(Roundtrip, TokenlessUnsequencedWithoutRecordKeepsEarlierBehaviour) {
               (Strands{"A", "C"}));
 }
 
+/// A molecule written to mmCIF by from_oemol and converted back has no label
+/// ids in its residues (the block only records that they are derived), so the
+/// entity a recorded atom chain belongs to is unknown until they are derived
+/// again. After an edit that leaves the derivation stale, the one tokenless
+/// unsequenced polymer entity must stay one entity with the strand ids of the
+/// chain holding its atoms.
+TEST(Roundtrip, TokenlessUnsequencedUnlabelledMoleculeKeepsOneEntity) {
+    // A PDB-origin record (so its label ids are derived, not on the residues)
+    // whose COMPND passes through, with no SEQRES. The polymer entity gets the
+    // strand list another program would have written for it.
+    Record r = record_of_pdb("unlabelled_tokenless.pdb", het_test_pdb("COMPND    LYSOZYME FROM AN OLDER PROGRAM\n"));
+    const auto polymer = std::find_if(r.structure.entities.begin(), r.structure.entities.end(),
+                                      [](const Entity& e) { return e.type == "polymer"; });
+    ASSERT_NE(polymer, r.structure.entities.end());
+    polymer->polymer_type = "polypeptide(L)";
+    polymer->strand_ids = {"A"};
+    const std::string written = write_blocks({r});
+    ASSERT_NE(written.find("_oeio_structure.labels_derived"), std::string::npos) << written;
+    ASSERT_NE(written.find("_entity_poly.pdbx_strand_id"), std::string::npos) << written;
+    const Structure s = MmcifDocument(written, "u").read_block(0);
+
+    // A residue-number edit leaves labels_derived stale.
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    // The block kept with the molecule (atom-free) carries the atom chains.
+    const std::string block = OEChem::OEGetMMCIFData(mol);
+    ASSERT_NE(block.find("_oeio_entity_atom_chains"), std::string::npos) << block;
+    ASSERT_NE(block.find("_oeio_structure.labels_derived"), std::string::npos) << block;
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue res = OEChem::OEAtomGetResidue(atom);
+        if (std::string(res.GetName()) != "GLY") continue;
+        res.SetResidueNumber(7);
+        OEChem::OEAtomSetResidue(atom, res);
+    }
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    int polymers = 0;
+    for (const Entity& e : back.entities) {
+        if (e.type != "polymer") continue;
+        ++polymers;
+        EXPECT_EQ(e.strand_ids, (Strands{"A"})) << text;
+    }
+    EXPECT_EQ(polymers, 1) << text;
+}
+
 /// A family the block holds partly typed and partly as passthrough records
 /// keeps both through the pairs pass while unedited.
 TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {
