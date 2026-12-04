@@ -1518,6 +1518,8 @@ git commit -m "fix: hand molecules across as OEB in the serializers and drop the
 
 ### Task 5: Windows wheel job on every push
 
+Correction (2026-12-04), decision 6 (**Static-build regressions are caught before a tag.**): the Windows wheel job runs on pushes to `master` (and on tags and manual runs), not on pull requests. The per-task Codex gate found that the `pull_request` trigger lets any branch of this repository run its own workflow with the Windows job's GCP credentials (OpenEye SDK and license); the user chose to drop the trigger rather than accept that risk or add a protected environment. Steps 1-3 below are superseded where they mention `pull_request` or the build-windows `if:`: the `on:` block has no `pull_request:` key, build-windows carries no `if:` (it runs on every remaining trigger), the header comment says master pushes rather than pull requests, the commit subject is `ci: build the Windows wheel on master pushes`, and the Step 3 grep expects the block without the `  pull_request:` line and without the build-windows `if:` line.
+
 **Risk tier:** high — security surface: it lets pull-request code run in a job that holds `id-token: write` and GCP credentials for the OpenEye SDK and license, and a wrong condition could also skip a release job on a tag.
 
 **Depends on:** none
