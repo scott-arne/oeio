@@ -466,6 +466,8 @@ void _install_exception_types(PyObject* err,
     } catch (const oeio::Error& e) {
         PyErr_SetString(_oeio_py_Error, e.what());
         SWIG_fail;
+    } catch (const oeio::HandoffKindError& e) {
+        SWIG_exception(SWIG_ValueError, e.what());
     } catch (const std::exception& e) {
         SWIG_exception(SWIG_RuntimeError, e.what());
     } catch (...) {
@@ -613,6 +615,99 @@ struct WriterConfig {
 %typemap(freearg) const oeio::Bytes& "";
 
 %{
+#include <optional>
+
+namespace oeio {
+
+/// \brief Raised for a hand-off kind other than "mc" or "graph".
+///
+/// %exception maps it to ValueError; every other std::invalid_argument keeps
+/// its RuntimeError mapping.
+class HandoffKindError : public std::invalid_argument {
+public:
+    using std::invalid_argument::invalid_argument;
+};
+
+namespace {
+
+const char* const HANDOFF_FAILED = "oeio: static-build molecule hand-off failed";
+
+/// \brief A molecule owned by this module's OEChem, for the static-build
+/// hand-off.
+///
+/// On a static OpenEye link, _oeio and Python's openeye.oechem are separate
+/// OEChem copies whose tag registries give the same name different integers,
+/// so a molecule touched by both holds data neither side can find. The
+/// hand-off keeps each molecule on one side: C++ reads into or writes from a
+/// HandoffMol, and the molecule crosses the boundary as OEB bytes. The kind
+/// names the caller's molecule class: "mc" builds an OEMol, so the sources'
+/// and sinks' OEMCMolBase dispatch (conf_test, conformer titles and data)
+/// runs as it does for a Python OEMol on a shared build; "graph" builds an
+/// OEGraphMol.
+class HandoffMol {
+public:
+    explicit HandoffMol(const std::string& kind) {
+        if (kind == "mc") {
+            mc_.emplace();
+        } else if (kind == "graph") {
+            graph_.emplace();
+        } else {
+            throw HandoffKindError("oeio: unknown molecule kind '" + kind +
+                                   "' (expected \"mc\" or \"graph\")");
+        }
+    }
+
+    /// \brief The molecule, for sources, sinks and serializers.
+    ///
+    /// For "mc" this is the OEMCMolBase itself seen through its OEMolBase
+    /// base, the same object a Python OEMol hands over on a shared build:
+    /// sources and sinks dynamic_cast it back to OEMCMolBase, so conformers
+    /// and their titles and data are kept.
+    OEChem::OEMolBase& Mol() {
+        if (mc_) return static_cast<OEChem::OEMolBase&>(mc_->MCMol());
+        return graph_->SCMol();
+    }
+
+    /// \brief Encode the molecule as OEB.
+    /// \throws FormatError When OEChem cannot encode it.
+    std::string Encode() const {
+        std::string data;
+        const bool ok =
+            mc_ ? OEChem::OEWriteMolToString(data, OEChem::OEFormat::OEB, false, mc_->MCMol())
+                : OEChem::OEWriteMolToString(data, OEChem::OEFormat::OEB, false, graph_->SCMol());
+        if (!ok) throw FormatError(HANDOFF_FAILED);
+        return data;
+    }
+
+    /// \brief Replace the molecule with one decoded from OEB.
+    /// \throws FormatError When `data` is not an OEB molecule.
+    void Decode(const std::string& data) {
+        const bool ok =
+            mc_ ? OEChem::OEReadMolFromString(mc_->MCMol(), OEChem::OEFormat::OEB, false, data)
+                : OEChem::OEReadMolFromString(graph_->SCMol(), OEChem::OEFormat::OEB, false, data);
+        if (ok) return;
+        // OEChem reports an atomless molecule as a failed read even after
+        // decoding its title and data, and shared builds write such
+        // molecules, so accept one that re-encodes to exactly these bytes.
+        if (Mol().NumAtoms() == 0 && Encode() == data) return;
+        throw FormatError(HANDOFF_FAILED);
+    }
+
+private:
+    std::optional<OEChem::OEMol> mc_;
+    std::optional<OEChem::OEGraphMol> graph_;
+};
+
+/// \brief New reference to a Python bytes object holding `data`.
+PyObject* handoff_bytes(const std::string& data) {
+    return PyBytes_FromStringAndSize(data.data(), static_cast<Py_ssize_t>(data.size()));
+}
+
+}  // namespace
+}  // namespace oeio
+%}
+
+%{
 /// \brief Encode one str bridge item (a pair's tag or value, or the MMCIF
 /// block) to UTF-8 with surrogateescape, so a non-UTF-8 byte that came out of
 /// oechem as a surrogate escape goes back in as the original byte.
@@ -673,6 +768,59 @@ Bytes _mol_to_bytes_token(const OEChem::OEMolBase& mol, const std::string& fmt,
 bool _mol_from_bytes_token(OEChem::OEMolBase& mol, const Bytes& data,
                            const std::string& fmt, unsigned flavor, bool gzip) {
     return mol_from_bytes(mol, data, fmt, flavor, gzip);
+}
+
+// --- static-build hand-off serializers (see HandoffMol): the molecule crosses
+// as OEB bytes, so each OEChem copy only touches molecules it built. The
+// parsing forms return the parsed molecule as OEB bytes, or None when parsing
+// fails.
+Bytes _mol_to_bytes_oeb(const Bytes& data, const std::string& kind, unsigned fmt,
+                        unsigned flavor, bool gzip) {
+    HandoffMol local(kind);
+    local.Decode(data);
+    return mol_to_bytes(local.Mol(), fmt, flavor, gzip);
+}
+std::string _mol_to_string_oeb(const Bytes& data, const std::string& kind, unsigned fmt,
+                               unsigned flavor) {
+    HandoffMol local(kind);
+    local.Decode(data);
+    return mol_to_string(local.Mol(), fmt, flavor);
+}
+Bytes _mol_to_bytes_token_oeb(const Bytes& data, const std::string& kind,
+                              const std::string& fmt, unsigned flavor, bool gzip) {
+    HandoffMol local(kind);
+    local.Decode(data);
+    return mol_to_bytes(local.Mol(), fmt, flavor, gzip);
+}
+std::string _mol_to_string_token_oeb(const Bytes& data, const std::string& kind,
+                                     const std::string& fmt, unsigned flavor) {
+    HandoffMol local(kind);
+    local.Decode(data);
+    return mol_to_string(local.Mol(), fmt, flavor);
+}
+PyObject* _mol_from_bytes_oeb(const std::string& kind, const Bytes& payload, unsigned fmt,
+                              unsigned flavor, bool gzip) {
+    HandoffMol local(kind);
+    if (!mol_from_bytes(local.Mol(), payload, fmt, flavor, gzip)) Py_RETURN_NONE;
+    return handoff_bytes(local.Encode());
+}
+PyObject* _mol_from_string_oeb(const std::string& kind, const std::string& payload,
+                               unsigned fmt, unsigned flavor) {
+    HandoffMol local(kind);
+    if (!mol_from_string(local.Mol(), payload, fmt, flavor)) Py_RETURN_NONE;
+    return handoff_bytes(local.Encode());
+}
+PyObject* _mol_from_bytes_token_oeb(const std::string& kind, const Bytes& payload,
+                                    const std::string& fmt, unsigned flavor, bool gzip) {
+    HandoffMol local(kind);
+    if (!mol_from_bytes(local.Mol(), payload, fmt, flavor, gzip)) Py_RETURN_NONE;
+    return handoff_bytes(local.Encode());
+}
+PyObject* _mol_from_string_token_oeb(const std::string& kind, const std::string& payload,
+                                     const std::string& fmt, unsigned flavor) {
+    HandoffMol local(kind);
+    if (!mol_from_string(local.Mol(), payload, fmt, flavor)) Py_RETURN_NONE;
+    return handoff_bytes(local.Encode());
 }
 
 // --- static-build bridge for PDB data pairs and the MMCIF block ---
@@ -782,6 +930,15 @@ public:
     // Read mol + all N grids; returns a Python tuple of native OEScalarGrid
     // objects, or None at end-of-stream. Used by with_grids().
     PyObject* next_grid_tuple(OEChem::OEMolBase& mol);
+    // Static-build hand-off (see HandoffMol): read the next record into a
+    // molecule of `kind` ("mc" or "graph") owned by this module's OEChem and
+    // return it as OEB bytes, or None at end of stream.
+    PyObject* next_oeb(const std::string& kind);
+    // As next_grids, for the hand-off: returns (n, bytes), or None at EOF.
+    PyObject* next_grids_oeb(const std::string& kind,
+                             const std::vector<OESystem::OEScalarGrid*>& grids);
+    // As next_grid_tuple, for the hand-off: returns (bytes, grids), or None.
+    PyObject* next_grid_tuple_oeb(const std::string& kind);
     // Enumerate the molecule's C++-set scalar generic data as (name, value)
     // tuples, with names resolved through oeio's OpenEye tag registry. Lets a
     // static build hand values back to Python for re-attach under Python's
@@ -799,6 +956,12 @@ public:
     // Write mol + grids (converted from a Python sequence via the input typemap).
     bool append_grids(const OEChem::OEMolBase& mol,
                       const std::vector<const OESystem::OEScalarGrid*>& grids);
+    // Static-build hand-off (see HandoffMol): decode OEB bytes made by
+    // Python's OEChem into a molecule of `kind` owned by this module's
+    // OEChem, then write it as append_mol / append_grids would.
+    bool append_oeb(const Bytes& data, const std::string& kind);
+    bool append_grids_oeb(const Bytes& data, const std::string& kind,
+                          const std::vector<const OESystem::OEScalarGrid*>& grids);
     void close();
     ~_WriterHandle();
 private:
@@ -876,6 +1039,43 @@ public:
         return tup;
     }
 
+    /// Hand-off read: the next record as OEB bytes, or None at end of stream.
+    PyObject* next_oeb(const std::string& kind) {
+        HandoffMol local(kind);
+        if (!next(local.Mol())) Py_RETURN_NONE;
+        return handoff_bytes(local.Encode());
+    }
+
+    /// Hand-off read with caller-owned grids: (n, bytes), or None at EOF.
+    PyObject* next_grids_oeb(const std::string& kind,
+                             const std::vector<OESystem::OEScalarGrid*>& grids) {
+        HandoffMol local(kind);
+        const int n = next_grids(local.Mol(), grids);
+        if (n < 0) Py_RETURN_NONE;
+        PyObject* data = handoff_bytes(local.Encode());
+        if (!data) return NULL;
+        return Py_BuildValue("(iN)", n, data);
+    }
+
+    /// Hand-off read with all grids: (bytes, grids), or None at EOF.
+    PyObject* next_grid_tuple_oeb(const std::string& kind) {
+        HandoffMol local(kind);
+        PyObject* grids = next_grid_tuple(local.Mol());
+        if (grids == NULL || grids == Py_None) return grids;
+        PyObject* data = NULL;
+        try {
+            data = handoff_bytes(local.Encode());
+        } catch (...) {
+            Py_DECREF(grids);
+            throw;
+        }
+        if (!data) {
+            Py_DECREF(grids);
+            return NULL;
+        }
+        return Py_BuildValue("(NN)", data, grids);
+    }
+
     /// Enumerate the molecule's scalar generic data as (name, value) tuples.
     ///
     /// Names are resolved through THIS module's OpenEye tag registry — the one
@@ -937,6 +1137,19 @@ public:
     bool append_grids(const OEChem::OEMolBase& mol,
                       const std::vector<const OESystem::OEScalarGrid*>& grids) {
         return sink_ ? sink_->write(mol, grids) : false;
+    }
+
+    bool append_oeb(const Bytes& data, const std::string& kind) {
+        HandoffMol local(kind);
+        local.Decode(data);
+        return append_mol(local.Mol());
+    }
+
+    bool append_grids_oeb(const Bytes& data, const std::string& kind,
+                          const std::vector<const OESystem::OEScalarGrid*>& grids) {
+        HandoffMol local(kind);
+        local.Decode(data);
+        return append_grids(local.Mol(), grids);
     }
 
     void close() {
