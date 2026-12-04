@@ -46,14 +46,23 @@
   `OEGraphMol`) and the C++ side builds a local molecule of that kind.
   Rejected: always handing off an `OEMol` (changes `OEGraphMol` reads and
   `conf_test`).
-- **Query molecules keep the direct crossing.** OEB does not carry query
-  expressions: after an OEB round trip an `OEQMol` built from a SMARTS
-  matches every test molecule. An `OEQMol` (any `OEQMolBase`) therefore
-  crosses as it does today on every build. The bugs this design fixes are
-  generic-data bugs, and oeio's query reads attach no generic data that
-  Python reads back. Rejected: building the query in Python from a handed-off
-  graph molecule (it cannot reproduce what `OEReadMolecule(ifs, OEQMolBase&)`
-  builds for query formats).
+- **Query reads and query writes keep the direct crossing; the query
+  serializers take the hand-off.** OEB does not carry query expressions:
+  after an OEB round trip an `OEQMol` built from a SMARTS matches every test
+  molecule. Reading into an `OEQMolBase` and `Writer.append` of one therefore
+  cross as they do today, because the C++ source and sink build and write the
+  query itself (`OEReadMolecule(ifs, OEQMolBase&)`,
+  `OEWriteConstMolecule(ofs, const OEQMolBase&)`). On a static build those two
+  paths carry the query, its atoms, bonds and title, but not generic data
+  (SD tags, typed values): that stays a documented known limit of the Windows
+  wheel. The in-memory serializers already write an `OEQMolBase` through the
+  `OEMolBase` overload on every build (`src/serialize.cpp`, "OEWriteMolToString
+  has no OEQMolBase overload"), so for them a query takes the `"graph"`
+  hand-off and loses nothing a shared build keeps. Rejected: rejecting
+  data-bearing query writes on static builds (breaks callers who never read
+  that data back); building the query in Python from a handed-off graph
+  molecule (cannot reproduce what `OEReadMolecule(ifs, OEQMolBase&)` builds
+  for query formats).
 - **Static-build regressions are caught before a tag.** A local script runs
   the Python suite against a static build on macOS, and the Windows wheel job
   also runs on pull requests and pushes to master. Rejected: relying on the
@@ -134,20 +143,35 @@ true; otherwise each method takes today's path unchanged.
 ### 3.2 Molecule kinds
 
 The kind is a string, chosen in Python from the caller's molecule: `"mc"`
-when it is an `oechem.OEMCMolBase`, and `"graph"` for any other molecule that
-is not an `oechem.OEQMolBase`. The C++ side builds an `OEChem::OEMol` or an
-`OEChem::OEGraphMol` from `_oeio`'s OEChem for these. An unknown kind raises
-`ValueError`. An `oechem.OEQMolBase` never takes a hand-off: on a static
-build its reads and writes call today's direct functions (`next`,
-`next_grids`, `append_mol`, `append_grids`, the serializers), exactly as on a
-shared build.
+when it is an `oechem.OEMCMolBase`, and `"graph"` otherwise. The C++ side
+builds an `OEChem::OEMol` or an `OEChem::OEGraphMol` from `_oeio`'s OEChem for
+these. An unknown kind raises `ValueError` from the C++ function.
+
+An `oechem.OEQMolBase` takes no read or write hand-off: on a static build,
+`Reader` methods that fill one and `Writer.append` of one call today's direct
+functions (`next`, `next_grids`, `append_mol`, `append_grids`), exactly as on
+a shared build, with the limit the Decisions list states. The serializers
+hand a query off as `"graph"`.
 
 ### 3.3 C++ hand-off functions (`swig/oeio.i`)
 
-Each function touches only molecules built by `_oeio`'s OEChem. "Encode" is
-`OEWriteMolToBytes` (OEB, default flavor, no gzip) with the overload for the
-molecule's kind; "decode" is `OEReadMolFromBytes` into a local molecule of the
-given kind.
+Each function touches only molecules built by `_oeio`'s OEChem. The OEB
+payload crosses the SWIG boundary as `oeio::Bytes` through the existing
+binary-safe typemaps (`swig/oeio.i`, `%typemap(in) const oeio::Bytes&` and
+`%typemap(out) oeio::Bytes`).
+
+- "Encode" is `bool OEChem::OEWriteMolToString(std::string& data,
+  OEChem::OEFormat::OEB, false, mol)`, using the `const OEMCMolBase&`
+  overload for an `OEMol` and the `const OEMolBase&` overload for an
+  `OEGraphMol`; a `false` return is an encode failure.
+- "Decode" is `OEChem::OEReadMolFromString(mol, OEChem::OEFormat::OEB, false,
+  data)`, using the `OEMCMolBase&` overload for an `OEMol` and the
+  `OEMolBase&` overload for an `OEGraphMol`; a `false` return is a decode
+  failure.
+- On the Python side the same pair is Python OEChem's
+  `oechem.OEWriteMolToBytes(oechem.OEFormat_OEB, 0, False, mol)` and
+  `oechem.OEReadMolFromBytes(mol, oechem.OEFormat_OEB, 0, False, data)`,
+  which select the overload from the molecule's class.
 
 - `_ReaderHandle.next_oeb(kind)`: read the next record into a local molecule
   through `source_->next(mol)`, encode it, return the bytes; return `None` at
@@ -176,7 +200,8 @@ given kind.
 ### 3.4 Python side
 
 On a static build, each public method wraps its hand-off with Python's own
-OEChem (for an `OEQMolBase` it takes the direct path instead, as 3.2 says):
+OEChem (a `Reader` filling an `OEQMolBase` and `Writer.append` of one take
+the direct path instead, as 3.2 says):
 
 - `Reader.__iter__`, `__next__`, `as_type(cls)` and `with_grids()` call the
   read hand-off with the kind of the molecule they would have filled and
@@ -229,6 +254,19 @@ OEChem (for an `OEQMolBase` it takes the direct path instead, as 3.2 says):
     the direct crossing.
   - A file read and written through oeio (`.sdf` to `.oeb` to `.sdf`) keeps
     the title and every SD tag.
+- The hand-off functions are compiled into every build, so their contracts
+  are tested in both lanes by calling them directly:
+  - an unknown kind raises `ValueError` (read, write and serializer forms);
+  - `_WriterHandle.append_oeb` and `_mol_to_bytes_oeb` given bytes that are
+    not OEB raise `FormatError` with the hand-off message;
+  - `next_oeb` returns `None` at end of stream and raises the source's
+    `FormatError` on a malformed record (an fchk file with a bad atomic
+    number, as `test_malformed_raises_format_error` uses);
+  - `from_bytes` and `from_bytes_into` given unparseable SDF raise
+    `FormatError` and return `False` respectively, on both lanes.
+- Query molecules, in both lanes: `Writer.append(OEQMol)` to `.sdf` writes
+  the query's atoms and title, and `from_bytes(to_bytes(q, "sdf"), "sdf")`
+  gives back the query's atom count, bond count and title.
 - The Latin-1 tests in `tests/python/test_mmcif.py` pass in both lanes
   without the bridge.
 - The full shared pytest suite and the C++ GoogleTest suite stay green. The
@@ -243,14 +281,20 @@ OEChem (for an `OEQMolBase` it takes the direct path instead, as 3.2 says):
   `PYTHON_OUTPUT_DIR`. A static build dir can then write its module into its
   own package directory instead of overwriting the shared build's
   `_oeio.so` and `_build_info.py` in `python/oeio/`.
-- `scripts/test_static.sh` configures `build-mmcif-static` when it does not
-  exist (requires `OPENEYE_ROOT` and `PYTHON` in the environment; FetchContent
-  sources may be passed through `CMAKE_ARGS`), sets
-  `OEIO_PYTHON_OUTPUT_DIR=build-mmcif-static/python/oeio`, builds the
-  `oeio_python` target, copies the tracked `python/oeio/*.py` sources beside
-  the static module, checks that `_build_info.OPENEYE_LIBRARY_TYPE` reads
-  `STATIC`, and runs `pytest tests/python` with `PYTHONPATH` pointing at that
-  package. It prints its usage when a required variable is missing.
+- `scripts/test_static.sh` always runs an idempotent configure of
+  `build-mmcif-static` with explicit arguments, so an existing build directory
+  picks up the isolated output too: `-S . -B build-mmcif-static
+  -DOPENEYE_USE_SHARED=OFF -DOEIO_BUILD_TESTS=OFF
+  -DOEIO_PYTHON_OUTPUT_DIR=<repo>/build-mmcif-static/python/oeio
+  -DPython3_EXECUTABLE=$PYTHON` plus `OPENEYE_ROOT` from the environment and
+  any extra `CMAKE_ARGS` (for example FetchContent source directories). It
+  builds the `oeio_python` target, copies the tracked `python/oeio/*.py`
+  sources beside the static module, and runs `pytest tests/python` with
+  `PYTHONPATH` set to `build-mmcif-static/python`. Before pytest it imports
+  `oeio` from that path and fails unless `oeio._build_info.OPENEYE_LIBRARY_TYPE`
+  is `STATIC` and the imported `oeio` and `oeio._oeio` files both lie under
+  `build-mmcif-static/python/oeio`. It prints its usage when `OPENEYE_ROOT` or
+  `PYTHON` is missing.
 
 ### 5.2 CI
 
@@ -269,7 +313,8 @@ OEChem (for an `OEQMolBase` it takes the direct path instead, as 3.2 says):
 
 When the static lane passes locally and `build-windows` passes on master:
 bump to 0.7.2 with `vrzn`, fold 0.7.1's CHANGELOG entry into a 0.7.2 entry
-that states 0.7.0 and 0.7.1 were never published and lists the Windows fixes,
+that states 0.7.0 and 0.7.1 were never published, lists the Windows fixes,
+and records the query-molecule known limit of the Windows wheel,
 tag `v0.7.2`, push, and watch the release run through `publish`.
 
 ## 7. Out of scope
