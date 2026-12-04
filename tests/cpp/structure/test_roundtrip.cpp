@@ -1039,6 +1039,32 @@ TEST(Roundtrip, TokenlessUnsequencedUneditedKeepsTheListedChains) {
     EXPECT_EQ(back.entities[0].strand_ids, (Strands{"A", "C"})) << text;
 }
 
+/// Atoms on an author chain the block does not list (listed A, atoms on B)
+/// are unedited, so the list stays: only a chain that newly holds atoms is added.
+TEST(Roundtrip, TokenlessUnsequencedUnlistedAtomChainKeepsTheListedChains) {
+    std::string text = passthrough_compnd_unsequenced("A");
+    for (const char* row : {"? 5 GLY A N ", "? 5 GLY A CA"}) {
+        const std::string from = row;
+        std::string to = from;
+        to[8] = 'B';
+        const std::size_t at = text.find(from);
+        ASSERT_NE(at, std::string::npos);
+        text.replace(at, from.size(), to);
+    }
+    const Structure s = MmcifDocument(text, "t").read_block(0);
+
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const Structure unforced = MmcifDocument(write_blocks({record_of(mol)}), "w").read_block(0);
+    ASSERT_FALSE(unforced.entities.empty());
+    EXPECT_EQ(unforced.entities[0].strand_ids, (Strands{"A"}));
+
+    const std::string forced_text = written_after_pairs_pass(s);
+    const Structure forced = MmcifDocument(forced_text, "w").read_block(0);
+    ASSERT_FALSE(forced.entities.empty()) << forced_text;
+    EXPECT_EQ(forced.entities[0].strand_ids, (Strands{"A"})) << forced_text;
+}
+
 /// A block without the record, as 0.7.2 wrote it, keeps the earlier result.
 TEST(Roundtrip, TokenlessUnsequencedWithoutRecordKeepsEarlierBehaviour) {
     EXPECT_EQ(strands_after_moving_a_to_c("A,C", /*force_pass2=*/true, /*strip_record=*/true),

@@ -1329,8 +1329,8 @@ now (`atom_chains`), each in the order it is written or found.
     entity id.
   - When the block has a row for such an entity, its strand ids become:
     each chain of L that is not in R or is in N, in L's order, followed by
-    each chain of N that is not in L, in atom order. An unedited entity
-    (N equal to R) keeps L; listed A,C and moved from A to C gives C;
+    each chain of N that is in neither L nor R (a chain that newly holds
+    atoms), in atom order. An unedited entity (N equal to R) keeps L; listed A,C and moved from A to C gives C;
     listed A,C,D with D atomless and moved from A to C gives C,D. The rule
     runs in pass 1, right after the block is read, and in pass 2 in place
     of `restore_family`'s `agrees` check for these entities, so the result

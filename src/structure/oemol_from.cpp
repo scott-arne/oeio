@@ -388,7 +388,8 @@ using EntityChains = std::map<std::string, std::vector<std::string>>;
 /// the block recorded (spec 10.3): each chain of \p listed (the block's
 /// pdbx_strand_id) that held no atoms when the block was written (not in
 /// \p recorded) or still holds them (in \p now), in listed order, then each
-/// chain of \p now the block did not list. A chain whose atoms moved away is
+/// chain of \p now that neither the block listed nor held the atoms when it
+/// was written. A chain whose atoms moved away is
 /// dropped; an atomless strand stays.
 std::vector<std::string> strands_after_move(const std::vector<std::string>& listed,
                                             const std::vector<std::string>& recorded,
@@ -401,7 +402,7 @@ std::vector<std::string> strands_after_move(const std::vector<std::string>& list
         if (!has(recorded, c) || has(now, c)) out.push_back(c);
     }
     for (const std::string& c : now) {
-        if (!has(listed, c)) out.push_back(c);
+        if (!has(listed, c) && !has(recorded, c)) out.push_back(c);
     }
     return out;
 }
@@ -1200,7 +1201,19 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     if (stale) drop_derived_entity_records(s);
     // Rederived label ids are final: deriving them again from the block's
     // entities could differ (a described derived entity reserves its id).
+    // assign_label_ids adds every polymer chain with atoms to its entity's
+    // strand ids; a recorded entity's list was decided by strands_after_move
+    // (or pass 2) and must not regain a chain the rule left out.
+    std::map<std::string, std::vector<std::string>> decided;
+    for (const Entity& e : s.entities) {
+        if (is_polymer_entity(e) && e.compnd.empty() && e.sequence.empty() && recorded.count(e.id) != 0)
+            decided[e.id] = e.strand_ids;
+    }
     assign_label_ids(s, built, rederived, described_components(s, components));
+    for (Entity& e : s.entities) {
+        const auto d = decided.find(e.id);
+        if (d != decided.end()) e.strand_ids = d->second;
+    }
     assign_components(s, built);
     copy_labels_to_later_models(s);
     if (pairs.empty() && !has_block) add_bond_connections(bonded, s);
