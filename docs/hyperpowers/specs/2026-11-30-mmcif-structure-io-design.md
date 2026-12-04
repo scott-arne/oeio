@@ -120,9 +120,9 @@
 - **Delivery in four stages within one plan.** Stage order in section 10;
   each stage ends with its own tests passing. A fifth stage, for the final
   review's findings, and a sixth, for the backlog the final review left
-  (section 10.1), were added during execution. A seventh and an eighth, for
-  the backlogs left after merges (sections 10.2 and 10.3), each ran as a
-  plan of its own.
+  (section 10.1), were added during execution. A seventh, an eighth and a
+  ninth, for the backlogs left after merges (sections 10.2, 10.3 and 10.4),
+  each ran as a plan of its own.
 - **Static (Windows) builds bridge PDB pairs and the MMCIF block across the
   two OpenEye registries.** Superseded in release 0.7.2 by the OEB molecule
   hand-off (the decision "The static-build bridge is superseded by the OEB
@@ -205,6 +205,32 @@
   bytes, which carry the PDB pairs and the MMCIF block byte-exact. Section
   8.6 now points there. Rejected: keeping the bridge description as history
   (it describes functions that no longer exist).
+- **An unedited molecule renders SEQRES under author names.** Added in the
+  fourth backlog round (section 10.4). `from_oemol` decides whether pass 2
+  runs by comparing the molecule's PDB pairs with the records the block
+  renders, before residues carry `label_comp_id`; a sequence that uses label
+  component variants (Schrodinger's `ALA1`) then rendered no SEQRES and
+  forced pass 2 on every unedited molecule. Rendering maps a variant to its
+  residues' author name through the entity's sequence and the residues'
+  label sequence numbers when `label_comp_id` is not set yet. Rejected:
+  setting `label_comp_id` before the pass-2 decision (assign_components
+  depends on the block read and pass 2's outcome); ignoring SEQRES in the
+  decision (an edited SEQRES would then be lost).
+- **Pass 2 splits a shared SEQRES chain only when it is unedited.** Added
+  in the fourth backlog round (section 10.4). A chain listed by several
+  entities is accepted when its SEQRES equals the owners' block sequences
+  concatenated in render order, and each owner keeps its block sequence;
+  otherwise the block passes through as text. Rejected: splitting by the
+  block's sequence lengths (an edit that moves residues between entities
+  would be misassigned without a sign); matching block sequences from both
+  ends with one entity taking the rest (ambiguous edits are misattributed,
+  and it is more code).
+- **The label-id gate checks polymer residues only.** Added in the fourth
+  backlog round (section 10.4). The moved-entity rule and the SEQRES seed
+  need the entity membership of polymer residues only; an unlabelled ligand
+  or water never reaches the chains they read, so it no longer turns them
+  off. Rejected: keeping the gate on every residue (a docked ligand without
+  an entity id switched both fixes off).
 
 ## 1. Summary
 
@@ -1076,8 +1102,8 @@ the written file.
 ## 10. Delivery stages
 
 One plan, four stages in dependency order, a fifth added after the
-final review, a sixth for its backlog, and a seventh and an eighth (each its
-own plan) for the backlogs left after merges; each stage ends with its tests green and leaves the library
+final review, a sixth for its backlog, and a seventh, an eighth and a ninth
+(each its own plan) for the backlogs left after merges; each stage ends with its tests green and leaves the library
 releasable (the new handler is registered only in stage 4).
 
 1. **Model and PDB-record codec:** `structure.h`, `structures_equal`,
@@ -1103,6 +1129,9 @@ releasable (the new handler is registered only in stage 4).
 8. **Third backlog round** (added after the 0.7.2 release): the entries
    left in `BACKLOG.md`, the two SEQRES defects found while investigating
    them, and section 8.6, section 10.3.
+9. **Fourth backlog round** (added after the third): the entries left in
+   `BACKLOG.md` and the Schrodinger SEQRES loss found while investigating
+   them, section 10.4.
 
 ### 10.1 Backlog round
 
@@ -1338,12 +1367,13 @@ now (`atom_chains`), each in the order it is written or found.
     whether another pair was edited, unless pass 2 re-parses an edited
     COMPND family (the entity then keeps the strand ids pass 2 seeded).
   - A block without the category (written by 0.7.2 or older) and an entity
-    without a row keep the earlier behaviour. A molecule with any residue
-    lacking label ids (derived label ids, section 5.5) keeps it too, since
-    the entity membership N depends on is not known for every residue until
-    the label ids are derived again. Entities with COMPND tokens
-    (their CHAIN list vouches for the strands) and entities with a sequence
-    (the SEQRES pairs name their strands; next item) are not covered.
+    without a row keep the earlier behaviour. A molecule with any polymer
+    residue lacking label ids (derived label ids, section 5.5) keeps it too,
+    since the entity membership N depends on is not known for every polymer
+    residue until the label ids are derived again (narrowed from any residue
+    in section 10.4). Entities with COMPND tokens (their CHAIN list vouches
+    for the strands) and entities with a sequence after pass 2 (the SEQRES
+    pairs name their strands; next item; section 10.4) are not covered.
   - Tests (gtest, the pattern of `tests/cpp` round-2 restore tests, pass 2
     forced by an added pair of another family where stated): the move A to
     C with a forced pass 2 and without one, each writing strand ids C; the
@@ -1366,9 +1396,9 @@ now (`atom_chains`), each in the order it is written or found.
     (the chain identifier of a SEQRES record), in L's order. Entities with
     COMPND tokens keep N, as now. A chain the caller dropped from SEQRES is
     not seeded, so `PassthroughCompndDroppedSeqresChainStaysDropped` holds.
-    As for the previous item, a molecule with a residue lacking label ids
-    keeps the earlier seed, since the chains holding an entity's atoms are
-    not known until its label ids are derived again.
+    As for the previous item, a molecule with a polymer residue lacking
+    label ids keeps the earlier seed, since the chains holding an entity's
+    atoms are not known until its label ids are derived again.
     `restore_family`'s check for sequenced entities then restores L as
     before; a sequenced entity whose atoms moved from A to C while SEQRES
     still names A and C keeps A,C, A being an atomless strand with a
@@ -1387,6 +1417,76 @@ now (`atom_chains`), each in the order it is written or found.
   static-build bridge in 0.7.2 (Decisions).
 - **CHANGELOG.md.** An `[Unreleased]` Fixed entry names the two behaviour
   fixes; no release is part of this stage.
+
+### 10.4 Fourth backlog round
+
+Every entry of `BACKLOG.md` is resolved in this stage, under the rules of
+section 10.1, together with the Schrodinger SEQRES loss the investigation
+found. Terms are those of section 10.3.
+
+- **Schrodinger sequences on an unedited round trip.** Verified on 0.7.2
+  and on the third round's head: `tests/data/mmcif/schrodinger_style.cif`
+  read and written through an OEMol with no edits loses `_entity_poly_seq`,
+  and its SEQRES becomes a passthrough record. When `from_oemol` renders the
+  block's records to decide whether pass 2 runs, the residues carry no
+  `label_comp_id` yet (`assign_components` sets it later), so
+  `author_names` (`src/structure/pdb_records_seq.cpp`) cannot map the
+  variants `ALA1` and `SER1` back to `ALA` and `SER`, the names are too long
+  for SEQRES, chain R renders no SEQRES, and pass 2 runs.
+  - `author_names` gains a fallback: a residue of models[0] with no
+    `label_comp_id`, an entity id and a label sequence number within its
+    entity's sequence maps that sequence entry to the residue's name, when
+    the entry differs from the name. Residues with `label_comp_id` keep
+    today's mapping, so files read from mmCIF or PDB render as now.
+  - An unedited Schrodinger molecule then renders the SEQRES its pairs hold,
+    pass 2 does not run, and the block's sequences, row ids and variant ids
+    are kept. Removing the SEQRES pair from such a molecule now counts as an
+    edit (today the block renders no SEQRES either, so it went unnoticed).
+  - Test (gtest): `schrodinger_style.cif` through to_oemol and from_oemol,
+    unedited, writes `_entity_poly_seq` for both entities and no SEQRES
+    `_oeio_pdb_record`.
+- **SEQRES chains shared by several entities.** Verified on 0.7.2: when pass
+  2 runs, a SEQRES chain listed by two entities (the Schrodinger chain R,
+  with atoms and COMPND tokens; or two atomless tokenless entities after the
+  section 10.3 seed) makes `assign_sequences` reject the whole SEQRES group,
+  which passes through as text, and every entity loses its sequence.
+  - Before pass 2 clears them, `from_oemol` captures each entity's block
+    sequence and gives them to the SEQRES parser as hints (`from_pdb_records`
+    and `read_seq` without hints, as when reading a PDB file, behave as
+    now).
+  - With hints, a chain listed by several entities is accepted when its
+    SEQRES residue names equal the owners' hinted sequences concatenated in
+    the order `seqres_chain_order` renders them, each name mapped to its
+    author name as above; each owner then gets its hinted sequence, variant
+    ids included. A chain listed by one entity is decided as now. A shared
+    chain whose SEQRES does not match (the caller edited it) leaves the group
+    to pass through, as today.
+  - Tests (gtest, pass 2 forced by an added pair of another family):
+    `schrodinger_style.cif` keeps both entities' sequences; two atomless
+    tokenless entities sharing chain A, each with its own sequence, keep
+    both; the same with an edited shared SEQRES passes the group through and
+    splits nothing.
+- **The label-id gate.** The moved-entity rule and the pass-2 seed of
+  section 10.3 run when every polymer-kind residue of models[0] carries
+  label ids (`classify` decides the kind before entity ids are assigned;
+  vacuously true with no polymer residues). An unlabelled non-polymer or
+  water residue no longer turns them off. A residue merged in without
+  residue data is classified polymer and still does. Tests: the move from A
+  to C with an unlabelled HETATM ligand present writes C; the seed with an
+  unlabelled HETATM ligand keeps the atomless entity's sequence. The existing
+  tests that unlabel a polymer residue keep their results.
+- **One definition of "the rule ran".** `restore_family` applies the
+  section 10.3 rule to a tokenless entity that has no sequence after pass 2
+  (instead of no sequence in the block), and `from_oemol` keeps the set of
+  entities the rule ran for (added in pass 1, cleared when pass 2 resets
+  strand ids, added again by `restore_family`); the snapshot around
+  `assign_label_ids` covers exactly that set. Test: an entity listed on A,
+  with its atoms on unlisted chain B and its atom chains recorded, to which
+  the caller adds a SEQRES record for B, is written with strand ids B and
+  that SEQRES.
+- **CHANGELOG.md.** The `[Unreleased]` Fixed entries say "polymer residues
+  lacking label ids" where they now say any residue, and gain entries for
+  the Schrodinger sequences and the shared SEQRES chains.
 
 ## 11. Out of scope
 
