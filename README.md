@@ -449,6 +449,19 @@ Python tests:
 pytest tests/python/ -v
 ```
 
+Python tests against a static OpenEye build, which is how the Windows wheel
+links, on macOS or Linux:
+
+```bash
+OPENEYE_ROOT=/path/to/openeye/sdk PYTHON=/path/to/env/bin/python scripts/test_static.sh
+```
+
+The script configures and builds `build-mmcif-static` with
+`OPENEYE_USE_SHARED=OFF`, puts the module in `build-mmcif-static/python/oeio`
+so the shared build in `python/oeio` is left alone, and runs
+`pytest tests/python` against it. Extra configure arguments go in
+`CMAKE_ARGS`; arguments to the script go to pytest.
+
 ## Registering Format Plugins
 
 oeio uses a plugin architecture that allows you to add support for new molecular
@@ -576,6 +589,7 @@ is not provided, the script checks `OPENEYE_ROOT`, then `CMakePresets.json` and
 | `OEIO_BUILD_BENCHMARKS` | OFF | Build performance benchmarks |
 | `OEIO_UNIVERSAL2` | OFF | Build macOS universal2 binary |
 | `OEIO_USE_STABLE_ABI` | ON | Use Python stable ABI (abi3) |
+| `OEIO_PYTHON_OUTPUT_DIR` | `python/oeio` | Directory the Python module is copied into |
 
 ## License
 
