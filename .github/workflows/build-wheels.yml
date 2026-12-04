@@ -11,6 +11,12 @@ on:
     branches: [master]
   workflow_dispatch:
 
+# A newer push to master supersedes a master run still in progress. Tag and
+# manual runs are never cancelled: a cancelled tag run would skip publish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/master' }}
+
 env:
   GCS_BUCKET: openeye-sdks
   # Single source of truth for the OpenEye release used by every job. This used

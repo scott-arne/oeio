@@ -15,9 +15,3 @@ Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hy
 The doc comment above `restore_family` in `src/structure/oemol_from.cpp` still lists the polymer strand ids among the values always restored. Since commit 823fa90 an entity without COMPND tokens gets them back only while pass 2's derived strand ids agree with the block's; the inline comment in the function states this correctly. Bring the summary in line.
 
 Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-03-mmcif-backlog-round-2.md (final review re-run at aa64e23)
-
-# 2026-12-04: concurrency group for the wheel workflow
-
-`.github/workflows/build-wheels.yml` has no `concurrency` block. A release pushes master and a `v*` tag together, so the Windows wheel job runs twice for the same commit, and repeated master pushes each start their own credential-holding Windows build. A concurrency group keyed on the ref would cancel the superseded runs. Cost only; no correctness effect.
-
-Source: [docs/hyperpowers/specs/2026-12-03-static-link-molecule-handoff-design.md](docs/hyperpowers/specs/2026-12-03-static-link-molecule-handoff-design.md), docs/hyperpowers/plans/2026-12-03-static-link-molecule-handoff.md (Task 5 review)
