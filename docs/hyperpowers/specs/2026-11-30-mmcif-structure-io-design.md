@@ -120,9 +120,13 @@
 - **Delivery in four stages within one plan.** Stage order in section 10;
   each stage ends with its own tests passing. A fifth stage, for the final
   review's findings, and a sixth, for the backlog the final review left
-  (section 10.1), were added during execution.
+  (section 10.1), were added during execution. A seventh and an eighth, for
+  the backlogs left after merges (sections 10.2 and 10.3), each ran as a
+  plan of its own.
 - **Static (Windows) builds bridge PDB pairs and the MMCIF block across the
-  two OpenEye registries.** Added during planning: on a static link, data
+  two OpenEye registries.** Superseded in release 0.7.2 by the OEB molecule
+  hand-off (the decision "The static-build bridge is superseded by the OEB
+  hand-off" below); kept as the record of what stages 4-7 built. Added during planning: on a static link, data
   set in C++ is invisible to Python's `oechem` and vice versa, so the reader
   would lose its PDB metadata on Windows. The SWIG layer moves PDB pairs and
   the MMCIF block across as strings on every read, write and mmCIF
@@ -1064,7 +1068,8 @@ and coordinate-section records keep file order), record by record:
 `to_string`/`from_string` with `"cif"`, `to_bytes(..., gzip=True)`, and the
 third-party notice files in the installed distribution. The read, write and
 serialization tests also run against a local `-DOPENEYE_USE_SHARED=OFF`
-build to exercise the section 8.6 bridge, including a PDB read whose pairs
+build to exercise the static-build path of section 8.6 (since 0.7.2 the
+OEB molecule hand-off, run by `scripts/test_static.sh`), including a PDB read whose pairs
 must be visible from Python and a Python-side SEQRES edit that must reach
 the written file.
 
@@ -1083,7 +1088,8 @@ releasable (the new handler is registered only in stage 4).
 3. **Writer:** `from_oemol`, `mmcif_write`, `_oeio_structure` and
    `_oeio_pdb_record`, lossless and mmCIF -> mmCIF tests.
 4. **Integration:** `MmcifHandler`, OEChem handler changes, configuration,
-   serialization, the static-build bridge, third-party notices, Python tests, README and CHANGELOG.
+   serialization, the static-build bridge (replaced in 0.7.2 by the OEB
+   hand-off, section 8.6), third-party notices, Python tests, README and CHANGELOG.
 5. **Final-review fixes** (added during execution): lossless round trips of
    files from non-wwPDB writers (blank chains, TER placement, titles, the
    re-render rule, HET counts and order), pairs win over bond-derived
