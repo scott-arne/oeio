@@ -5,6 +5,17 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-03
+
+### Fixed
+
+- **Windows and Linux aarch64 wheels build again.** The 0.7.0 release build
+  failed on both, so 0.7.0 was never published; 0.7.1 is its first release.
+  On Windows, a local variable in the mmCIF handler was named `small`, which
+  the Windows SDK defines as a macro. On Linux aarch64, the `rockylinux:9`
+  build image stopped declaring `PATH`, so the build container lost its
+  system directories.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added
