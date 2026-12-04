@@ -381,6 +381,31 @@ std::vector<std::string> atom_chains(const Structure& s, const std::string& id) 
     return out;
 }
 
+/// Entity id -> author chains.
+using EntityChains = std::map<std::string, std::vector<std::string>>;
+
+/// The strand ids of a tokenless unsequenced polymer entity whose atom chains
+/// the block recorded (spec 10.3): each chain of \p listed (the block's
+/// pdbx_strand_id) that held no atoms when the block was written (not in
+/// \p recorded) or still holds them (in \p now), in listed order, then each
+/// chain of \p now the block did not list. A chain whose atoms moved away is
+/// dropped; an atomless strand stays.
+std::vector<std::string> strands_after_move(const std::vector<std::string>& listed,
+                                            const std::vector<std::string>& recorded,
+                                            const std::vector<std::string>& now) {
+    const auto has = [](const std::vector<std::string>& v, const std::string& c) {
+        return std::find(v.begin(), v.end(), c) != v.end();
+    };
+    std::vector<std::string> out;
+    for (const std::string& c : listed) {
+        if (!has(recorded, c) || has(now, c)) out.push_back(c);
+    }
+    for (const std::string& c : now) {
+        if (!has(listed, c)) out.push_back(c);
+    }
+    return out;
+}
+
 /// The records of \p records tagged \p tag (COMPND or SOURCE), as logical records.
 std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, const std::string& tag) {
     std::vector<PdbRecord> family;
@@ -399,14 +424,17 @@ std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, c
 /// name ending in ';', so parsing an unedited family can split a value the
 /// block holds whole, or pass the family through verbatim. The values are
 /// exactly those read_compnd_source writes (tokens, CHAIN lists, the
-/// `_entity_name_com` rows), plus the polymer descriptions and strand ids
-/// pass 2 cleared because MOLECULE and CHAIN carry them, plus the family's
-/// passthrough records.
+/// `_entity_name_com` rows), plus the polymer descriptions pass 2 cleared
+/// because MOLECULE carries them, plus the family's passthrough records.
+/// Strand ids come back for an entity with COMPND tokens; for a tokenless
+/// entity only under the conditions the comment in the body gives, or by
+/// strands_after_move when the block recorded its atom chains.
 ///
 /// Entities are matched by id. An entity the block lacks came from the other,
 /// edited family and keeps what pass 2 gave it; the caller ensures this
 /// family gave it no tokens, so the family renders no block for it.
-void restore_family(Structure& s, const Structure& block, bool is_compnd) {
+void restore_family(Structure& s, const Structure& block, bool is_compnd, const EntityChains& listed,
+                    const EntityChains& recorded) {
     for (Entity& e : s.entities) {
         const auto it = std::find_if(block.entities.begin(), block.entities.end(),
                                      [&e](const Entity& b) { return b.id == e.id; });
@@ -433,7 +461,15 @@ void restore_family(Structure& s, const Structure& block, bool is_compnd) {
         };
         const bool agrees = std::all_of(e.strand_ids.begin(), e.strand_ids.end(), named) &&
                             (e.sequence.empty() || e.strand_ids.size() == b.strand_ids.size());
-        if (!b.compnd.empty() || agrees) e.strand_ids = b.strand_ids;
+        // A tokenless unsequenced entity the block recorded takes the rule
+        // instead, from the block's own list (spec 10.3).
+        const auto row = recorded.find(e.id);
+        const auto list = listed.find(e.id);
+        if (b.compnd.empty() && b.sequence.empty() && row != recorded.end() && list != listed.end()) {
+            e.strand_ids = strands_after_move(list->second, row->second, atom_chains(s, e.id));
+        } else if (!b.compnd.empty() || agrees) {
+            e.strand_ids = b.strand_ids;
+        }
     }
     if (is_compnd) {
         // Nothing else in pass 2 touches extra_rows, so the block's name
@@ -1084,6 +1120,20 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     std::optional<ParsedMetadata> parsed;
     if (has_block) parsed.emplace(std::string(OEChem::OEGetMMCIFData(mol)));
     if (parsed) parsed->read_into(s);
+    // The block's strand lists of tokenless polymer entities, before anything
+    // below changes them, and the atom chains the block recorded for the
+    // unsequenced ones (spec 10.3). A recorded entity gets its strand ids from
+    // the rule now, so the result does not depend on whether pass 2 runs.
+    EntityChains listed;
+    EntityChains recorded;
+    if (parsed) recorded = parsed->entity_atom_chains();
+    for (Entity& e : s.entities) {
+        if (!is_polymer_entity(e) || !e.compnd.empty()) continue;
+        listed[e.id] = e.strand_ids;
+        const auto row = recorded.find(e.id);
+        if (e.sequence.empty() && row != recorded.end())
+            e.strand_ids = strands_after_move(e.strand_ids, row->second, atom_chains(s, e.id));
+    }
     std::map<std::string, std::string> components;
     if (parsed) components = parsed->nonpoly_components();
     const bool unlabelled = !any_labelled(built);
@@ -1143,8 +1193,8 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
                                     [&e](const Entity& b) { return b.id == e.id; });
             });
         };
-        if (keep_compnd && restorable(true)) restore_family(s, block, true);
-        if (keep_source && restorable(false)) restore_family(s, block, false);
+        if (keep_compnd && restorable(true)) restore_family(s, block, true, listed, recorded);
+        if (keep_source && restorable(false)) restore_family(s, block, false, listed, recorded);
     }
 
     if (stale) drop_derived_entity_records(s);

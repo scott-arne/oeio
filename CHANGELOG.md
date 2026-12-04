@@ -5,6 +5,18 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A polymer whose atoms moved to another listed chain keeps only that
+  chain.** For an entity with no COMPND tokens and no sequence, listed on
+  chains A and C with its atoms on A, moving the atoms to C in the OEMol
+  wrote the strand list A,C, so A came out as a chain with no atoms. The
+  OEMol's MMCIF block now records which chains held the atoms when it was
+  written, and the strand list is rebuilt from it: C. Blocks written by
+  0.7.2 and earlier keep the previous behaviour.
+
 ## [0.7.2] - 2026-12-04
 
 The 0.7.0 and 0.7.1 release builds failed, so neither was published to PyPI;

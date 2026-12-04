@@ -965,6 +965,86 @@ TEST(Roundtrip, PassthroughCompndDroppedSeqresChainStaysDropped) {
     EXPECT_EQ(back.entities[0].description, "TEST PROTEIN") << text;
 }
 
+/// A passthrough-only COMPND block whose unsequenced polymer entity 1 has the
+/// strand ids \p strands, with atoms on chain A only (spec 10.3).
+std::string passthrough_compnd_unsequenced(const std::string& strands) {
+    return std::string(R"(data_t
+_entity.id 1
+_entity.type polymer
+_entity.pdbx_description 'TEST PROTEIN'
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id )") + strands + R"(
+_oeio_structure.compnd_absent yes
+loop_
+_oeio_pdb_record.ordinal
+_oeio_pdb_record.tag
+_oeio_pdb_record.value
+1 COMPND '    LYSOZYME FROM AN OLDER PROGRAM'
+)" + oeio::test::MINIMAL_ATOMS;
+}
+
+/// The strand ids written after entity 1's GLY atoms move from chain A to
+/// chain C in the molecule, with pass 2 forced by an added pair when
+/// \p force_pass2, and with the block's `_oeio_entity_atom_chains` removed
+/// first when \p strip_record (a block 0.7.2 wrote).
+std::vector<std::string> strands_after_moving_a_to_c(const std::string& strands, bool force_pass2,
+                                                     bool strip_record = false) {
+    const Structure s = MmcifDocument(passthrough_compnd_unsequenced(strands), "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
+        if (std::string(r.GetName()) != "GLY") continue;
+        r.SetChainID('C');
+        OEChem::OEAtomSetResidue(atom, r);
+    }
+    if (strip_record) {
+        std::istringstream in(OEChem::OEGetMMCIFData(mol));
+        std::string kept, line;
+        while (std::getline(in, line)) {
+            if (line.find("_oeio_entity_atom_chains") == std::string::npos) kept += line + "\n";
+        }
+        OEChem::OESetMMCIFData(mol, kept);
+    }
+    if (force_pass2) OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_FALSE(back.entities.empty()) << text;
+    return back.entities.empty() ? std::vector<std::string>{} : back.entities[0].strand_ids;
+}
+
+using Strands = std::vector<std::string>;
+
+/// Nothing but the block names a tokenless unsequenced entity's atomless
+/// strands, so the recorded atom chains tell a move from an unedited list:
+/// atoms moved from A to C leave C alone, with or without another edit.
+TEST(Roundtrip, TokenlessUnsequencedMovedBetweenListedChainsKeepsTheNewChain) {
+    EXPECT_EQ(strands_after_moving_a_to_c("A,C", /*force_pass2=*/true), (Strands{"C"}));
+    EXPECT_EQ(strands_after_moving_a_to_c("A,C", /*force_pass2=*/false), (Strands{"C"}));
+}
+
+/// A strand that was atomless when the block was written stays listed.
+TEST(Roundtrip, TokenlessUnsequencedMoveKeepsAtomlessStrands) {
+    EXPECT_EQ(strands_after_moving_a_to_c("A,C,D", /*force_pass2=*/true), (Strands{"C", "D"}));
+    EXPECT_EQ(strands_after_moving_a_to_c("A,C,D", /*force_pass2=*/false), (Strands{"C", "D"}));
+}
+
+/// An unedited entity keeps the block's list, atomless strand included.
+TEST(Roundtrip, TokenlessUnsequencedUneditedKeepsTheListedChains) {
+    const Structure s = MmcifDocument(passthrough_compnd_unsequenced("A,C"), "t").read_block(0);
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (Strands{"A", "C"})) << text;
+}
+
+/// A block without the record, as 0.7.2 wrote it, keeps the earlier result.
+TEST(Roundtrip, TokenlessUnsequencedWithoutRecordKeepsEarlierBehaviour) {
+    EXPECT_EQ(strands_after_moving_a_to_c("A,C", /*force_pass2=*/true, /*strip_record=*/true),
+              (Strands{"A", "C"}));
+}
+
 /// A family the block holds partly typed and partly as passthrough records
 /// keeps both through the pairs pass while unedited.
 TEST(Roundtrip, UneditedMixedFamiliesKeepTypedAndPassthroughRecords) {
