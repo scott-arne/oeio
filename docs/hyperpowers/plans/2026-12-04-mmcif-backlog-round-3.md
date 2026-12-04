@@ -4,7 +4,7 @@
 
 **Spec:** docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md
 
-**Goal:** Resolve every `BACKLOG.md` entry (spec section 10.3): a tokenless unsequenced entity whose atoms moved between listed chains gets the right strand ids, SEQRES chains of tokenless entities without atoms keep their sequences, and the `restore_family` summary comment matches the code.
+**Goal:** Resolve every `BACKLOG.md` entry (spec section 10.3; its section 8.6 rewrite is already committed on this branch and Task 3 verifies it): a tokenless unsequenced entity whose atoms moved between listed chains gets the right strand ids, SEQRES chains of tokenless entities without atoms keep their sequences, and the `restore_family` summary comment matches the code.
 
 **Architecture:** The OEMol's MMCIF block gains a private category, `_oeio_entity_atom_chains`, that records each tokenless unsequenced polymer entity's atom chains when the block is written. `from_oemol` uses it, in pass 1 and pass 2, to rebuild such an entity's strand ids from the block's list, the recorded chains and the current chains. Separately, pass 2 seeds tokenless entities' strand ids with the block's atomless listed chains that still have a SEQRES block, so SEQRES finds the right owner.
 
@@ -51,7 +51,7 @@
 
 ### Task 1: Record tokenless unsequenced entities' atom chains in the OEMol block
 
-**Risk tier:** standard — writer and reader of a new private category, across three source files and two test files.
+**Risk tier:** high — adds a persistent private category to the MMCIF block stored on OEMols (and in saved OEB files), a durable record later reads depend on.
 
 **Depends on:** none
 
@@ -183,7 +183,7 @@ In `src/structure/mmcif_write_internal.h`, after the `plain_table` declaration:
 OutTable entity_atom_chains_table(const Structure& s);
 ```
 
-In `src/structure/mmcif_write_meta.cpp`, outside the anonymous namespace (after line 931's closing `}  // namespace`, next to the other non-static table builders), add:
+In `src/structure/mmcif_write_meta.cpp`, add `#include "oeio/structure/mmcif_write.h"` beside its other includes (it declares `cif_quote`, which this file does not otherwise see), then, outside the anonymous namespace (after line 931's closing `}  // namespace`, next to the other non-static table builders), add:
 
 ```cpp
 OutTable entity_atom_chains_table(const Structure& s) {
@@ -512,7 +512,7 @@ git commit -m "fix: rebuild a moved tokenless polymer's strand ids from the reco
 
 ### Task 3: SEQRES chains of tokenless entities without atoms keep their sequences
 
-**Risk tier:** standard — changes how pass 2 assigns SEQRES chains to entities.
+**Risk tier:** high — changes how pass 2 assigns SEQRES chains to entities and deletes a tracked file (`git rm BACKLOG.md`), which the rubric counts as a destructive git operation.
 
 **Depends on:** Task 2
 
@@ -743,6 +743,10 @@ Expected: all pass.
 - [ ] **Step 6: Update BACKLOG.md and CHANGELOG.md**
 
 `BACKLOG.md` now holds only the entry headed `# 2026-12-03: Atomless tokenless polymer entity could share a chain after pass 2`; this task resolves it, so delete the file: `git rm -q BACKLOG.md`.
+
+Before deleting it, confirm the precondition: `grep -c '^# ' BACKLOG.md` prints `1` and that heading is the one above. If any other entry is present, stop and report it instead of deleting the file.
+
+Spec section 10.3 also requires section 8.6 to point at the OEB hand-off; that edit is already on this branch (commits 5004596 and e9a6e70). Confirm it: `grep -n "^### 8.6 Static builds" docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md` prints one line, and `grep -c "_bridge_" docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md` prints `0`. Report both outputs; a mismatch is a finding to report, not something to edit here.
 
 In `CHANGELOG.md`, under `## [Unreleased]` / `### Fixed`, add after the Task 2 bullet:
 
