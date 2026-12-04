@@ -1,15 +1,14 @@
 name: Build Wheels
 
-# Tags and manual runs build and test every wheel. Pull requests and pushes to
-# master build only the Windows wheel: it is the one static OpenEye link, so
-# it is where static-only bugs show up, and they used to surface only in a
-# release build. build-windows authenticates to GCP, so it runs only for
-# pull requests from branches of this repository (see its if:).
+# Tags and manual runs build and test every wheel. Pushes to master build only
+# the Windows wheel, because it is the one static OpenEye link, where
+# static-only bugs show up, and they used to surface only in a release build.
+# Pull requests do not run it, because a pull request runs its branch's own
+# workflow and the Windows job holds GCP credentials.
 on:
   push:
     tags: ['v*']
     branches: [master]
-  pull_request:
   workflow_dispatch:
 
 env:
@@ -325,12 +324,6 @@ jobs:
           path: dist/*.whl
           retention-days: 2
   build-windows:
-    # GitHub gives a fork's pull request no secrets and no id-token, so the
-    # GCP login would fail; skip the job instead. Pull requests from this
-    # repository's own branches run it with the credentials, and only the
-    # owner pushes those branches.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-
     permissions:
       contents: read
       id-token: write
