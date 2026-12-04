@@ -232,6 +232,16 @@ class TestToBytesOEMolData:
         assert (back.GetTitle(), oechem.OEGetSDData(back, "foo")) == ("renamed", "bar")
         assert mol.GetActive().GetTitle() == "ethanol"
 
+    def test_to_string_keeps_renamed_title_and_conformer_tag(self, tagged_sdf):
+        import oeio
+
+        mol = next(iter(oeio.read(tagged_sdf)))
+        mol.SetTitle("renamed")
+        text = oeio.to_string(mol, "sdf")
+        back = oeio.from_string(text, "sdf", mol_type=oechem.OEGraphMol)
+        assert (back.GetTitle(), oechem.OEGetSDData(back, "foo")) == ("renamed", "bar")
+        assert mol.GetActive().GetTitle() == "ethanol"
+
 
 class TestReadWriteKinds:
     """Each molecule kind keeps its data through oeio on shared and static builds."""

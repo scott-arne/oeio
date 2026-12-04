@@ -333,16 +333,15 @@ the direct path instead, as 3.2 says):
 
 ### 5.2 CI
 
-- `.github/workflows/build-wheels.yml` also triggers on `pull_request` and on
-  `push` to `master`.
-- `build-windows` runs on every trigger. `build-linux`, `build-macos`,
-  `collect-wheels` and `abi3-smoke` run only on a `v*` tag or a manual
-  dispatch (`if: startsWith(github.ref, 'refs/tags/v') ||
-  github.event_name == 'workflow_dispatch'`); `publish` keeps its tag-only
-  condition.
-- Pull requests from forks lack the GCP credentials the Windows job needs;
-  every branch of this repository is pushed by its owner, so that is
-  accepted.
+- `.github/workflows/build-wheels.yml` triggers on `push` to `master`,
+  `v*` tags and manual dispatch. It does not trigger on `pull_request`.
+- `build-windows` has no condition and runs on every trigger. `build-linux`,
+  `build-macos`, `collect-wheels` and `abi3-smoke` keep the tag-or-dispatch
+  condition (`if: startsWith(github.ref, 'refs/tags/v') ||
+  github.event_name == 'workflow_dispatch'`); `publish` stays tag-only.
+- Pull requests are excluded because a pull request runs its own branch's
+  copy of the workflow, and the Windows job holds GCP credentials. The plan's
+  Task 5 correction to decision 6 records this change (2026-12-04).
 
 ## 6. Release
 

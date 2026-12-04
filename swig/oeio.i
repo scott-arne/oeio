@@ -689,6 +689,8 @@ public:
         // OEChem reports an atomless molecule as a failed read even after
         // decoding its title and data, and shared builds write such
         // molecules, so accept one that re-encodes to exactly these bytes.
+        // This assumes the SDK linked here and the openeye-toolkits wheel
+        // that produced `data` are the same version.
         if (Mol().NumAtoms() == 0 && Encode() == data) return;
         throw FormatError(HANDOFF_FAILED);
     }
@@ -1145,14 +1147,32 @@ _STATIC_LINK = _static_link()
 _HANDOFF_FAILED = "oeio: static-build molecule hand-off failed"
 
 
+def _require_mol(mol):
+    """Raise ``TypeError`` unless ``mol`` is an ``oechem.OEMolBase``.
+
+    The hand-off helpers call this first, so a bad argument fails with
+    oeio's message before a reader consumes a record, as it does on a shared
+    build, rather than with OEChem's overload error after.
+
+    :param mol: The object to check.
+    :raises TypeError: If ``mol`` is not an ``OEMolBase``.
+    """
+    from openeye import oechem
+
+    if not isinstance(mol, oechem.OEMolBase):
+        raise TypeError("Expected OEMolBase-derived object.")
+
+
 def _handoff_kind(mol):
     """Return the hand-off kind of ``mol``.
 
     :param mol: An ``oechem`` molecule.
     :returns: ``"mc"`` for an ``OEMCMolBase``, ``"graph"`` otherwise.
+    :raises TypeError: If ``mol`` is not an ``OEMolBase``.
     """
     from openeye import oechem
 
+    _require_mol(mol)
     return "mc" if isinstance(mol, oechem.OEMCMolBase) else "graph"
 
 
@@ -1165,11 +1185,13 @@ def _crosses_as_oeb(mol):
 
     :param mol: An ``oechem`` molecule.
     :returns: ``True`` when the molecule crosses as OEB bytes.
+    :raises TypeError: On a static link, if ``mol`` is not an ``OEMolBase``.
     """
     if not _STATIC_LINK:
         return False
     from openeye import oechem
 
+    _require_mol(mol)
     return not isinstance(mol, oechem.OEQMolBase)
 
 
@@ -1179,9 +1201,11 @@ def _encode_oeb(mol):
     :param mol: An ``oechem`` molecule.
     :returns: The OEB bytes.
     :raises FormatError: If OEChem cannot encode the molecule.
+    :raises TypeError: If ``mol`` is not an ``OEMolBase``.
     """
     from openeye import oechem
 
+    _require_mol(mol)
     data = oechem.OEWriteMolToBytes(oechem.OEFormat_OEB, False, mol)
     if not data:
         raise FormatError(_HANDOFF_FAILED)
@@ -1193,7 +1217,9 @@ def _decode_oeb(mol, data):
 
     OEChem reports an atomless molecule as a failed read even after decoding
     its title and data, so a molecule that re-encodes to exactly ``data`` is
-    accepted.
+    accepted. This assumes the SDK ``_oeio`` links and the installed
+    ``openeye-toolkits`` encode an atomless record identically, which holds
+    while they are the same version.
 
     :param mol: The molecule to fill; its previous contents are replaced.
     :param data: OEB bytes from a hand-off function.

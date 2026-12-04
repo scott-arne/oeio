@@ -5,11 +5,10 @@ shared and static builds alike; ``scripts/test_static.sh`` runs the static
 lane.
 """
 
-import pytest
-from openeye import oechem, oegrid
-
 import oeio
+import pytest
 from oeio import oeio as swig
+from openeye import oechem, oegrid
 
 HANDOFF_FAILED = "oeio: static-build molecule hand-off failed"
 
@@ -81,6 +80,16 @@ class TestReadHandoff:
             reader._handle.next_oeb("query")
         assert reader._handle.next_oeb("graph") is not None
 
+    def test_next_grids_oeb_unknown_kind_raises_value_error(self, mo_cube_file):
+        reader = oeio.read(mo_cube_file)
+        with pytest.raises(ValueError, match="unknown molecule kind"):
+            reader._handle.next_grids_oeb("query", [oegrid.OEScalarGrid()])
+
+    def test_next_grid_tuple_oeb_unknown_kind_raises_value_error(self, mo_cube_file):
+        reader = oeio.read(mo_cube_file)
+        with pytest.raises(ValueError, match="unknown molecule kind"):
+            reader._handle.next_grid_tuple_oeb("query")
+
     def test_next_grids_oeb_fills_grids_and_reports_n(self, mo_cube_file):
         reader = oeio.read(mo_cube_file)
         g0 = oegrid.OEScalarGrid()
@@ -132,14 +141,24 @@ class TestWriteHandoff:
             ("conf0", "0"), ("conf1", "1"), ("conf2", "2")]
 
     def test_append_oeb_rejects_bytes_that_are_not_oeb(self, tmp_path):
-        with oeio.write(str(tmp_path / "out.sdf")) as writer:
-            with pytest.raises(oeio.FormatError, match=HANDOFF_FAILED):
-                writer.append_oeb(b"not oeb", "graph")
+        with oeio.write(str(tmp_path / "out.sdf")) as writer, pytest.raises(
+            oeio.FormatError, match=HANDOFF_FAILED
+        ):
+            writer.append_oeb(b"not oeb", "graph")
 
     def test_append_oeb_unknown_kind_raises_value_error(self, tmp_path):
-        with oeio.write(str(tmp_path / "out.sdf")) as writer:
-            with pytest.raises(ValueError, match="unknown molecule kind"):
-                writer.append_oeb(_encode(_tagged_graph()), "query")
+        with oeio.write(str(tmp_path / "out.sdf")) as writer, pytest.raises(
+            ValueError, match="unknown molecule kind"
+        ):
+            writer.append_oeb(_encode(_tagged_graph()), "query")
+
+    def test_append_grids_oeb_unknown_kind_raises_value_error(self, mo_cube_file, tmp_path):
+        with oeio.read(mo_cube_file) as reader:
+            mol, grids = next(iter(reader.with_grids()))
+        with oeio.write(str(tmp_path / "out.cube")) as writer, pytest.raises(
+            ValueError, match="unknown molecule kind"
+        ):
+            writer.append_grids_oeb(_encode(mol), "query", list(grids))
 
     def test_append_grids_oeb_writes_a_cube(self, mo_cube_file, tmp_path):
         with oeio.read(mo_cube_file) as reader:
@@ -207,7 +226,9 @@ class TestSerializerHandoff:
         lambda: swig._mol_from_bytes_oeb("query", b"", oechem.OEFormat_SDF, 0, False),
         lambda: swig._mol_from_string_oeb("query", "", oechem.OEFormat_SMI, 0),
         lambda: swig._mol_to_bytes_token_oeb(b"", "query", "cif", 0, False),
+        lambda: swig._mol_to_string_token_oeb(b"", "query", "cif", 0),
         lambda: swig._mol_from_string_token_oeb("query", "", "cif", 0),
+        lambda: swig._mol_from_bytes_token_oeb("query", b"", "cif", 0, False),
     ])
     def test_unknown_kind_raises_value_error(self, call):
         with pytest.raises(ValueError, match="unknown molecule kind"):
@@ -231,3 +252,26 @@ class TestPythonDecode:
                                            (oechem.OEQMol, "graph")])
     def test_handoff_kind(self, cls, kind):
         assert swig._handoff_kind(cls()) == kind
+
+
+class TestNonMoleculeArguments:
+    """A non-molecule fails with oeio's TypeError before any record is consumed."""
+
+    @pytest.mark.parametrize("bad", [None, 3, "CCO"])
+    def test_read_into_does_not_consume_a_record(self, tmp_path, bad):
+        with oeio.read(_tagged_sdf(tmp_path)) as reader:
+            with pytest.raises(TypeError):
+                reader.read_into(bad)
+            assert reader.read_into(oechem.OEGraphMol()) is True
+
+    def test_to_bytes_rejects_none(self):
+        with pytest.raises(TypeError):
+            oeio.to_bytes(None)
+
+    def test_to_string_rejects_none(self):
+        with pytest.raises(TypeError):
+            oeio.to_string(None, "sdf")
+
+    def test_append_rejects_none(self, tmp_path):
+        with oeio.write(str(tmp_path / "out.sdf")) as writer, pytest.raises(TypeError):
+            writer.append(None)

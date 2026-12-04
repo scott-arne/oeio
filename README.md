@@ -73,7 +73,9 @@ writer instead, and note that `conf_test` is ignored for mmCIF.
   values, PDB data pairs and the MMCIF block arrive intact, non-UTF-8 bytes
   included. A query molecule (`OEQMolBase`) read through a `Reader` or
   written with `Writer.append` is the exception: on static builds it keeps
-  its atoms, bonds and title but not its SD tags or typed values.
+  its atoms, bonds and title but not its SD tags or typed values. The
+  Windows wheel expects an `openeye-toolkits` of the same version it was
+  built against.
 - `oeio::structure::Structure` is the format-neutral model behind the handler,
   with PDB-record and OEMol bridges. A Structure marked headerless (made from a
   molecule with no title, PDB data or MMCIF block) keeps that flag when header
