@@ -5,10 +5,18 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.2] - 2026-12-04
+
+The 0.7.0 and 0.7.1 release builds failed, so neither was published to PyPI;
+0.7.2 is the first release of the 0.7 line and carries everything listed
+under 0.7.0.
 
 ### Fixed
 
+- **Windows and Linux aarch64 wheels build again.** On Windows, a local
+  variable in the mmCIF handler was named `small`, which the Windows SDK
+  defines as a macro. On Linux aarch64, the `rockylinux:9` build image stopped
+  declaring `PATH`, so the build container lost its system directories.
 - **Molecule data crosses intact on the Windows wheel.** The Windows wheel
   links OpenEye statically, so its OEChem keyed SD tags, titles and typed
   values with different integers than Python's `openeye.oechem`. SD tags read
@@ -20,17 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   byte-exact. One limit remains on the Windows wheel: a query molecule
   (`OEQMolBase`) read through a `Reader` or written with `Writer.append`
   keeps its atoms, bonds and title but not its SD tags or typed values.
-
-## [0.7.1] - 2026-12-03
-
-### Fixed
-
-- **Windows and Linux aarch64 wheels build again.** The 0.7.0 release build
-  failed on both, so 0.7.0 was never published; 0.7.1 is its first release.
-  On Windows, a local variable in the mmCIF handler was named `small`, which
-  the Windows SDK defines as a macro. On Linux aarch64, the `rockylinux:9`
-  build image stopped declaring `PATH`, so the build container lost its
-  system directories.
 
 ## [0.7.0] - 2026-12-03
 
