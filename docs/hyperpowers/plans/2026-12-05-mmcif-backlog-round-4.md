@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- `author_names` fallback (spec 10.4): a residue of models[0] with no `label_comp_id`, an entity id and a label sequence number within its entity's sequence maps that sequence entry to the residue's name, when the entry differs from the name. Narrowing for safety (added at plan time): the fallback maps only entries longer than three characters (label component variants such as `ALA1`, which SEQRES cannot hold), so a residue renamed in the OEMol after reading (a standard name differing from the block's) is not taken for a variant and still reads as an edit. Residues with `label_comp_id` keep today's mapping.
+- `author_names` fallback (spec 10.4): a residue of models[0] with no `label_comp_id`, an entity id and a label sequence number within its entity's sequence maps that sequence entry to the residue's name, when the entry differs from the name. Narrowing for safety (added at plan time): the fallback maps only entries longer than three characters (label component variants such as `ALA1`, which SEQRES cannot hold), so a residue renamed in the OEMol after reading (a standard name differing from the block's) is not taken for a variant and still reads as an edit. Residues with `label_comp_id` keep today's mapping. Why the narrowing is needed: during pass 2 the entity sequences come from SEQRES (standard names), and `read_seq`'s re-render check uses `author_names` too; an unrestricted fallback would map a residue the caller renamed in the OEMol (GLY to ALA at one position) as GLY -> ALA everywhere, the re-rendered SEQRES would no longer reproduce the pairs, and the whole group would pass through, losing every sequence. Known limit that follows: a three-character label variant (an Amber-style HIE whose label id is HIS) is not mapped, so such a molecule still runs pass 2 as in 0.7.2 (no regression; Task 1 records it in spec 10.4).
 - Shared SEQRES chains (spec 10.4): with hints, a chain listed by several entities is accepted when its SEQRES residue names equal the owners' hinted sequences concatenated in the order `seqres_chain_order` renders them, each name mapped through `author_names`; each owner then gets its hinted sequence, variant ids included. A chain listed by one entity is decided as now. A shared chain whose SEQRES does not match leaves the group to pass through. `from_pdb_records`/`read_seq` without hints behave exactly as now.
 - Label-id gate (spec 10.4): the section 10.3 rule and seed run when every polymer-kind residue of models[0] (`Built::kind == Kind::POLYMER`) carries label ids (`Built::labelled`); vacuously true with no polymer residues.
 - "The rule ran" (spec 10.4): `restore_family` applies the rule to a tokenless entity with no sequence after pass 2 (`e.sequence.empty()`, not `b.sequence.empty()`); `from_oemol` keeps `std::set<std::string> ruled` (added in pass 1, cleared when pass 2 resets strand ids, added again by `restore_family`); the snapshot around `assign_label_ids` covers exactly `ruled`.
@@ -46,7 +46,7 @@
 
 ### Task 1: Unedited Schrodinger molecules keep their sequences
 
-**Risk tier:** standard — changes how the block's SEQRES renders for the pass-2 decision.
+**Risk tier:** high — changes the SEQRES writer's name mapping (`render_seqres`), whose output decides whether pass 2 runs and what PDB view a molecule gets.
 
 **Depends on:** none
 
@@ -66,6 +66,17 @@
 In `tests/cpp/structure/test_roundtrip.cpp`, at the end of the anonymous namespace's tests, add:
 
 ```cpp
+/// The `_entity_poly_seq` rows of \p text as (entity_id, num, mon_id).
+std::vector<std::vector<std::string>> poly_seq_rows(const std::string& text) {
+    const gemmi::cif::Document doc = gemmi::cif::read_memory(text.data(), text.size(), "rows");
+    gemmi::cif::Block block = doc.blocks.at(0);
+    std::vector<std::vector<std::string>> rows;
+    for (const auto& row : block.find("_entity_poly_seq.", {"entity_id", "num", "mon_id"})) {
+        rows.push_back({row[0], row[1], row[2]});
+    }
+    return rows;
+}
+
 /// Entity id -> sequence, for comparing sequences across a round trip.
 std::map<std::string, std::vector<std::string>> sequences_of(const Structure& s) {
     std::map<std::string, std::vector<std::string>> out;
@@ -79,15 +90,36 @@ std::map<std::string, std::vector<std::string>> sequences_of(const Structure& s)
 /// unedited molecule must render the SEQRES its pairs hold, so pass 2 does
 /// not run and the block's sequences come back exactly (spec 10.4).
 TEST(Roundtrip, SchrodingerUneditedKeepsItsSequences) {
-    const Structure s =
-        MmcifDocument(read_text_file(oeio::test::fixture_path("schrodinger_style.cif")), "s").read_block(0);
-    ASSERT_FALSE(sequences_of(s).empty());
+    const std::string source = read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    const Structure s = MmcifDocument(source, "s").read_block(0);
+    ASSERT_FALSE(poly_seq_rows(source).empty());
     OEChem::OEGraphMol mol;
     to_oemol(s, 0, mol);
     const std::string text = write_blocks({record_of(mol)});
-    const Structure back = MmcifDocument(text, "w").read_block(0);
-    EXPECT_EQ(sequences_of(back), sequences_of(s)) << text;
+    // The exact rows: entity ids, num values and mon_ids, ALA1 and SER1 included.
+    EXPECT_EQ(poly_seq_rows(text), poly_seq_rows(source)) << text;
     EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// A residue the caller renames in the OEMol (GLY to ALA) must not be taken
+/// for a label variant: the block's sequence and SEQRES stay as they were,
+/// and nothing passes through (the fallback maps only ids SEQRES cannot hold).
+TEST(Roundtrip, RenamedResidueIsNotTakenForAVariant) {
+    const Structure s = MmcifDocument(passthrough_compnd_with_seqres("A"), "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
+        if (std::string(r.GetName()) != "GLY") continue;
+        r.SetName("ALA");
+        OEChem::OEAtomSetResidue(atom, r);
+    }
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].sequence, (std::vector<std::string>{"GLY"})) << text;
+    EXPECT_EQ(record_lines(back, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    1  GLY"})) << text;
 }
 ```
 
@@ -115,8 +147,8 @@ TEST(Roundtrip, SchrodingerSeqresRemovalIsAnEdit) {
 
 - [ ] **Step 2: Run them to see them fail, and validate the Unknown**
 
-Run: `cmake --build build-mmcif -j` then `build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.Schrodinger*'`
-Expected: `SchrodingerUneditedKeepsItsSequences` fails (no sequences written, SEQRES in the text). `SchrodingerSeqresRemovalIsAnEdit` passes today only because the sequences are lost on every path; record what `back`'s sequences are in your report. After Step 4, run it again: if the written sequences then equal the block's (pass 2 not running, or keeping them), the spec's assumption fails — stop and report it as a plan conflict instead of changing the assertion.
+Run: `cmake --build build-mmcif -j` then `build-mmcif/tests/cpp/oeio_tests --gtest_filter='Roundtrip.Schrodinger*:Roundtrip.RenamedResidue*'`
+Expected: `SchrodingerUneditedKeepsItsSequences` fails (no sequences written, SEQRES in the text). `RenamedResidueIsNotTakenForAVariant` should pass both before and after the change (it guards the narrowing); if it fails before the change, report the output: the expectation then needs revisiting, not weakening. `SchrodingerSeqresRemovalIsAnEdit` passes today only because the sequences are lost on every path; record what `back`'s sequences are in your report. After Step 4, run it again: if the written sequences then equal the block's (pass 2 not running, or keeping them), the spec's assumption fails — stop and report it as a plan conflict instead of changing the assertion.
 
 - [ ] **Step 3: Add the fallback**
 
@@ -169,7 +201,7 @@ Expected: all pass.
 
 - [ ] **Step 5: Spec and CHANGELOG**
 
-In `docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md` section 10.4, in the bullet starting "`author_names` gains a fallback", change "maps that sequence entry to the residue's name, when the entry differs from the name." to "maps that sequence entry to the residue's name, when the entry differs from the name and is longer than three characters (a label variant SEQRES cannot hold), so a residue renamed in the OEMol still reads as an edit."
+In `docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md` section 10.4, in the bullet starting "`author_names` gains a fallback", change "maps that sequence entry to the residue's name, when the entry differs from the name." to "maps that sequence entry to the residue's name, when the entry differs from the name and is longer than three characters (a label variant SEQRES cannot hold): an unrestricted mapping would take a residue the caller renamed in the OEMol for a variant, and pass 2's re-render would then pass the SEQRES group through. Known limit: a three-character label variant (an Amber-style HIE labelled HIS) is not mapped, so such a molecule still runs pass 2, as in 0.7.2." In the Tests sub-bullet of that item, add: "and a residue renamed in the OEMol keeps the block's sequence and SEQRES"."
 
 In `CHANGELOG.md`, under `## [Unreleased]` / `### Fixed`, add after the existing bullets:
 
