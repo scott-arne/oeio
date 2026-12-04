@@ -243,6 +243,8 @@ git commit -m "feat: record tokenless entities' atom chains in the OEMol block"
 
 ### Task 2: Strand ids of a moved tokenless unsequenced entity
 
+Correction (2026-12-04), decision 22 (**A tokenless unsequenced entity's atom chains travel in the OEMol block.**): the rule's tail clause is "each chain of N that is in neither L nor R" (a chain that newly holds atoms), not "each chain of N that is not in L". As first written, an unedited entity whose atoms sit on a chain the block does not list (`pdbx_strand_id A`, atoms on auth chain B, so R = N = B) gained B on every round trip, contradicting the spec's promise that an unedited entity keeps L. The user chose this fix after the Task 2 review; `strands_after_move` skips chains of N already in R, a test pins the A/B case, and spec section 10.3 states the corrected clause.
+
 **Risk tier:** standard — changes `from_oemol`'s pass 1 and pass 2 behaviour for one class of entity.
 
 **Depends on:** Task 1
