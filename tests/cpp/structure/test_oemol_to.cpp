@@ -175,6 +175,21 @@ TEST(ToOEMol, BlockRecordsNoAtomChainsForEntitiesWithCompndTokens) {
     EXPECT_EQ(OEChem::OEGetMMCIFData(mol).find("_oeio_entity_atom_chains"), std::string::npos);
 }
 
+/// The block records the name the SEQRES pairs used for every sequence id,
+/// unmapped ones included (spec 10.5); an mmCIF file never carries it.
+TEST(ToOEMol, BlockRecordsSeqresNames) {
+    const Structure s = schrodinger();
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const std::string block = OEChem::OEGetMMCIFData(mol);
+    EXPECT_EQ(ParsedMetadata(block).seqres_names(),
+              (std::map<std::string, std::string>{{"ALA1", "ALA"}, {"CYS", "CYS"}, {"GLY", "GLY"}, {"SER1", "SER"}}))
+        << block;
+    std::ostringstream file;
+    write_mmcif_block(s, file);
+    EXPECT_EQ(file.str().find("_oeio_seqres_names"), std::string::npos) << file.str();
+}
+
 TEST(ToOEMol, FlagMatrixEachFlagGatesOnlyItsStep) {
     // 1CRN's wwPDB templates carry no charges, so they add no bonds and only
     // perception decides orders and charges.

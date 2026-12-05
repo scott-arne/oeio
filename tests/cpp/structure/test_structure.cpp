@@ -30,11 +30,12 @@ TEST(StructureEqual, CoordinatesWithinWrittenPrecisionAreEqual) {
     EXPECT_TRUE(structures_equal(one_atom(), b));
 }
 
-/// No serialization carries the scheme names, so comparing them would make
-/// a Structure differ from its own round trip (spec 10.5).
-TEST(StructureEqual, SchemeNamesAreNotCompared) {
+/// Only from_oemol sets the recorded SEQRES names and no file carries them,
+/// so comparing them would make a Structure differ from its own round trip
+/// (spec 10.5).
+TEST(StructureEqual, SeqresNamesAreNotCompared) {
     Structure b = one_atom();
-    b.meta.scheme_names[{"A", 1}] = SchemeName{"ALA1", "ALA"};
+    b.meta.seqres_names["ALA1"] = "ALA";
     EXPECT_TRUE(structures_equal(one_atom(), b));
 }
 

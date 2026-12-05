@@ -104,6 +104,16 @@ OutTable plain_table(const std::string& category, const std::vector<Row>& rows);
 /// one whose atoms moved.
 OutTable entity_atom_chains_table(const Structure& s);
 
+/// \brief `_oeio_seqres_names` for the OEChem MMCIF block (spec 10.5): one
+/// row per distinct id of the entities' sequences, giving the name the
+/// SEQRES pairs to_oemol writes beside the block use for it (seqres_names).
+/// from_oemol renders SEQRES for residues without label_comp_id under these
+/// names, so an unedited molecule reproduces its own pairs and a residue
+/// renamed in the OEMol does not read as a SEQRES edit. A row for every id,
+/// unmapped ones included, so a block with the category never falls back to
+/// inferring names from the residues.
+OutTable seqres_names_table(const Structure& s);
+
 /// \brief True when the reader finds PDB pairs (to_pdb_records non-empty) in
 /// the block write_mmcif_block writes for \p s.
 ///

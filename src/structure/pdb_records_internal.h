@@ -93,6 +93,11 @@ void read_compnd_source(const std::vector<PdbRecord>& records, Structure& s);
 
 // DBREF, DBREF1, DBREF2, SEQADV, SEQRES, MODRES.
 void write_seq(const Structure& s, std::vector<PdbRecord>& out);
+/// \brief Every distinct id of \p s's entity sequences -> the name write_seq
+/// renders it with in SEQRES (the id itself when it maps to nothing). Taken
+/// from the same mapping write_seq uses, so the OEChem block that records
+/// these names describes its own SEQRES pairs (spec 10.5).
+std::map<std::string, std::string> seqres_names(const Structure& s);
 /// \brief Entity id -> the sequence the entity held before the records were
 /// parsed (the OEMol block's sequences in from_oemol's pass 2). SEQRES uses
 /// them only to split a chain several entities list (spec 10.4).

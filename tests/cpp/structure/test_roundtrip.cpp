@@ -3965,19 +3965,24 @@ TEST(Roundtrip, SchrodingerUneditedKeepsItsSequences) {
     EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
 }
 
+/// Renames every residue of \p mol called \p from to \p to.
+void rename_residues(OEChem::OEMolBase& mol, const std::string& from, const std::string& to) {
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
+        if (std::string(r.GetName()) != from) continue;
+        r.SetName(to);
+        OEChem::OEAtomSetResidue(atom, r);
+    }
+}
+
 /// A residue the caller renames in the OEMol (GLY to ALA) must not be taken
 /// for a label variant: the block's sequence and SEQRES stay as they were,
-/// and nothing passes through (the fallback maps only ids SEQRES cannot hold).
+/// and nothing passes through (the block's recorded SEQRES names keep GLY).
 TEST(Roundtrip, RenamedResidueIsNotTakenForAVariant) {
     const Structure s = MmcifDocument(passthrough_compnd_with_seqres("A"), "t").read_block(0);
     OEChem::OEGraphMol mol;
     to_oemol(s, 0, mol);
-    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
-        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
-        if (std::string(r.GetName()) != "GLY") continue;
-        r.SetName("ALA");
-        OEChem::OEAtomSetResidue(atom, r);
-    }
+    rename_residues(mol, "GLY", "ALA");
     OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
     const std::string text = write_blocks({record_of(mol)});
     const Structure back = MmcifDocument(text, "w").read_block(0);
@@ -4008,47 +4013,38 @@ TEST(Roundtrip, SchrodingerSeqresRemovalIsAnEdit) {
     EXPECT_EQ(text.find("_entity_poly_seq"), std::string::npos) << text;
 }
 
-/// from_oemol keeps the block's scheme names: the residue names the SEQRES
-/// pairs were written with, by label position (spec 10.5).
-TEST(Roundtrip, FromOemolRecordsSchemeNames) {
+/// from_oemol keeps the SEQRES names the block recorded, one per sequence
+/// id, unmapped ones included (spec 10.5).
+TEST(Roundtrip, FromOemolRecordsSeqresNames) {
     const Structure s = MmcifDocument(
         oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")), "s").read_block(0);
     OEChem::OEGraphMol mol;
     to_oemol(s, 0, mol);
-    const SchemeNames names = from_oemol(mol).meta.scheme_names;
-    ASSERT_EQ(names.count({"A", 1}), 1u);
-    EXPECT_EQ(names.at({"A", 1}), (SchemeName{"ALA1", "ALA"}));
-    ASSERT_EQ(names.count({"B", 3}), 1u);
-    EXPECT_EQ(names.at({"B", 3}), (SchemeName{"SER1", "SER"}));
+    EXPECT_EQ(from_oemol(mol).meta.seqres_names,
+              (std::map<std::string, std::string>{{"ALA1", "ALA"}, {"CYS", "CYS"}, {"GLY", "GLY"}, {"SER1", "SER"}}));
 }
 
-/// Pass 2 resets the metadata, but the scheme names survive it, so SEQRES
-/// read there still renders under them (spec 10.5).
-TEST(Roundtrip, PairsPassKeepsSchemeNames) {
+/// Pass 2 resets the metadata, but the recorded SEQRES names survive it, so
+/// SEQRES read there still renders under them (spec 10.5).
+TEST(Roundtrip, PairsPassKeepsSeqresNames) {
     const Structure s = MmcifDocument(
         oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")), "s").read_block(0);
     OEChem::OEGraphMol mol;
     to_oemol(s, 0, mol);
     OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
-    const SchemeNames names = from_oemol(mol).meta.scheme_names;
-    ASSERT_EQ(names.count({"A", 1}), 1u);
-    EXPECT_EQ(names.at({"A", 1}), (SchemeName{"ALA1", "ALA"}));
+    const Structure back = from_oemol(mol);
+    // Only pass 2 reads the pairs, so the added REMARK in the result shows
+    // it ran.
+    const std::vector<std::string> remarks = record_lines(back, "REMARK");
+    EXPECT_NE(std::find(remarks.begin(), remarks.end(), "REMARK  99 FORCES THE PAIRS PASS"), remarks.end());
+    EXPECT_EQ(back.meta.seqres_names,
+              (std::map<std::string, std::string>{{"ALA1", "ALA"}, {"CYS", "CYS"}, {"GLY", "GLY"}, {"SER1", "SER"}}));
 }
 
-/// The Schrodinger fixture as read, and the same through to_oemol.
+/// The Schrodinger fixture as read.
 Structure schrodinger_structure() {
     return MmcifDocument(oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")),
                          "s").read_block(0);
-}
-
-/// Renames every residue of \p mol called \p from to \p to.
-void rename_residues(OEChem::OEMolBase& mol, const std::string& from, const std::string& to) {
-    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
-        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
-        if (std::string(r.GetName()) != from) continue;
-        r.SetName(to);
-        OEChem::OEAtomSetResidue(atom, r);
-    }
 }
 
 /// Replaces \p from with \p to in every SEQRES pair of \p mol.
@@ -4066,10 +4062,10 @@ void edit_seqres(OEChem::OEMolBase& mol, const std::string& from, const std::str
     for (const auto& [tag, value] : pairs) OEChem::OEAddPDBData(mol, tag, value);
 }
 
-/// \p block without its `_pdbx_poly_seq_scheme` loop (it ends at the next
-/// `#` line the writer prints after every table).
-std::string without_scheme(std::string block) {
-    const std::size_t start = block.find("loop_\n_pdbx_poly_seq_scheme.");
+/// \p block without its `_oeio_seqres_names` loop (it ends at the next `#`
+/// line the writer prints after every table), as 0.7.3 and earlier wrote it.
+std::string without_seqres_names(std::string block) {
+    const std::size_t start = block.find("loop_\n_oeio_seqres_names.");
     if (start == std::string::npos) return block;
     const std::size_t end = block.find("\n#\n", start);
     block.erase(start, end == std::string::npos ? std::string::npos : end + 3 - start);
@@ -4077,9 +4073,9 @@ std::string without_scheme(std::string block) {
 }
 
 /// The backlog case: the residue at the ALA1 position renamed in the OEMol
-/// (ALA to VAL), pairs untouched. The block's scheme still names ALA there,
-/// so the block renders the pairs' SEQRES, pass 2 does not run, and the
-/// sequences come back as read (spec 10.5).
+/// (ALA to VAL), pairs untouched. The block's recorded SEQRES names still map
+/// ALA1 to ALA, so the block renders the pairs' SEQRES, pass 2 does not run,
+/// and the sequences come back as read (spec 10.5).
 TEST(Roundtrip, SchrodingerRenamedVariantResidueKeepsSequences) {
     const std::string source = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
     OEChem::OEGraphMol mol;
@@ -4129,31 +4125,14 @@ TEST(Roundtrip, SchrodingerResidueAndSeqresRenamedAlikeIsAnEdit) {
     EXPECT_NE(text.find("SEQRES"), std::string::npos) << text;
 }
 
-/// A block without the scheme keeps the section 10.4 inference, so the
-/// rename loses the shared chain's sequences, as in 0.7.3.
-TEST(Roundtrip, BlockWithoutSchemeKeepsTheResidueInference) {
+/// A block without `_oeio_seqres_names` (written by 0.7.3 or earlier) keeps
+/// the section 10.4 inference, so the rename loses the shared chain's
+/// sequences, as in 0.7.3.
+TEST(Roundtrip, BlockWithoutSeqresNamesKeepsTheResidueInference) {
     OEChem::OEGraphMol mol;
     to_oemol(schrodinger_structure(), 0, mol);
-    const std::string block = without_scheme(OEChem::OEGetMMCIFData(mol));
-    ASSERT_EQ(block.find("_pdbx_poly_seq_scheme"), std::string::npos) << block;
-    OEChem::OESetMMCIFData(mol, block);
-    rename_residues(mol, "ALA", "VAL");
-    const std::string text = write_blocks({record_of(mol)});
-    const Structure back = MmcifDocument(text, "w").read_block(0);
-    EXPECT_TRUE(sequences_of(back).empty()) << text;
-    EXPECT_NE(text.find("SEQRES"), std::string::npos) << text;
-}
-
-/// A scheme row whose mon_id is not the sequence entry at its position
-/// (a stale or foreign scheme) is not used: with the residue renamed, the
-/// molecule behaves as 0.7.3.
-TEST(Roundtrip, MismatchedSchemeRowIsNotUsed) {
-    OEChem::OEGraphMol mol;
-    to_oemol(schrodinger_structure(), 0, mol);
-    std::string block = OEChem::OEGetMMCIFData(mol);
-    const std::size_t at = block.find("A 1 1 ALA1 ");
-    ASSERT_NE(at, std::string::npos) << block;
-    block.replace(at, 11, "A 1 1 ALA2 ");
+    const std::string block = without_seqres_names(OEChem::OEGetMMCIFData(mol));
+    ASSERT_EQ(block.find("_oeio_seqres_names"), std::string::npos) << block;
     OEChem::OESetMMCIFData(mol, block);
     rename_residues(mol, "ALA", "VAL");
     const std::string text = write_blocks({record_of(mol)});
@@ -4192,8 +4171,8 @@ _entity_poly_seq.mon_id
 }
 
 /// A three-character label variant (HIS labelled, HIE author) on a shared
-/// chain, unedited: the scheme maps it, pass 2 does not run, and both
-/// sequences are kept (section 10.4's known limit, lifted in 10.5).
+/// chain, unedited: the recorded SEQRES names map it, pass 2 does not run,
+/// and both sequences are kept (section 10.4's known limit, lifted in 10.5).
 TEST(Roundtrip, ThreeCharacterVariantOnSharedChainKeepsSequences) {
     const Structure s = MmcifDocument(three_character_variant_sharing_chain_a(), "t").read_block(0);
     const std::map<std::string, std::vector<std::string>> before = sequences_of(s);
@@ -4214,6 +4193,122 @@ TEST(Roundtrip, SchrodingerPass2KeepsSharedChainSequences) {
     const std::string text = written_after_pairs_pass(s);
     const Structure back = MmcifDocument(text, "w").read_block(0);
     EXPECT_EQ(sequences_of(back), sequences_of(s)) << text;
+}
+
+/// Entity 1 (sequence HIS GLY, its HIS residue named HIE, Amber style) alone
+/// on author chain A.
+std::string three_character_variant_on_own_chain() {
+    return std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'FIRST'
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 HIS
+1 2 GLY
+)") + PASSTHROUGH_COMPND +
+           atom_site_with("ATOM   1 N N  . HIS A 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 1 HIE A N  1\n"
+                          "ATOM   2 C CA . HIS A 1 1 ? 1.458 0.000 0.000 1.00 10.00 ? 1 HIE A CA 1\n"
+                          "ATOM   3 N N  . GLY A 1 2 ? 5.000 0.000 0.000 1.00 10.00 ? 2 GLY A N  1\n"
+                          "ATOM   4 C CA . GLY A 1 2 ? 6.458 0.000 0.000 1.00 10.00 ? 2 GLY A CA 1\n");
+}
+
+/// A three-character label variant on a chain of its own, unedited: the
+/// sequence keeps the label id HIS (0.7.3 ran pass 2 and wrote HIE).
+TEST(Roundtrip, ThreeCharacterVariantOnOwnChainKeepsTheLabelId) {
+    const Structure s = MmcifDocument(three_character_variant_on_own_chain(), "t").read_block(0);
+    ASSERT_EQ(sequences_of(s), (std::map<std::string, std::vector<std::string>>{{"1", {"HIS", "GLY"}}}));
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), sequences_of(s)) << text;
+    EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// The text each of \p hops OEMol round trips of \p text writes: mmCIF read,
+/// to_oemol, from_oemol, mmCIF write, the next hop reading what this one wrote.
+std::vector<std::string> oemol_hops(std::string text, int hops) {
+    std::vector<std::string> out;
+    for (int hop = 0; hop < hops; ++hop) {
+        OEChem::OEGraphMol mol;
+        to_oemol(MmcifDocument(text, "hop").read_block(0), 0, mol);
+        text = write_blocks({record_of(mol)});
+        out.push_back(text);
+    }
+    return out;
+}
+
+/// After one hop a three-character variant's written label_comp_id is its
+/// author name (HIE) while the sequence keeps HIS, so the next molecule's
+/// SEQRES pairs say HIS: its block must render them alike, on every hop.
+TEST(Roundtrip, ThreeCharacterVariantKeepsSequencesOverThreeHops) {
+    for (const std::string& source : {three_character_variant_on_own_chain(),
+                                      three_character_variant_sharing_chain_a()}) {
+        const auto before = sequences_of(MmcifDocument(source, "t").read_block(0));
+        ASSERT_FALSE(before.empty()) << source;
+        const std::vector<std::string> hops = oemol_hops(source, 3);
+        for (std::size_t hop = 0; hop < hops.size(); ++hop) {
+            const Structure back = MmcifDocument(hops[hop], "w").read_block(0);
+            EXPECT_EQ(sequences_of(back), before) << "hop " << hop + 1 << "\n" << hops[hop];
+            EXPECT_EQ(hops[hop].find("SEQRES"), std::string::npos) << "hop " << hop + 1 << "\n" << hops[hop];
+        }
+    }
+}
+
+/// The Schrodinger fixture, unedited, through two hops keeps its sequences
+/// on both (0.7.3 lost them on the second).
+TEST(Roundtrip, SchrodingerUneditedKeepsSequencesOnASecondHop) {
+    const std::string source = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    const std::vector<std::string> hops = oemol_hops(source, 2);
+    for (std::size_t hop = 0; hop < hops.size(); ++hop) {
+        EXPECT_EQ(poly_seq_rows(hops[hop]), poly_seq_rows(source)) << "hop " << hop + 1 << "\n" << hops[hop];
+        EXPECT_EQ(hops[hop].find("SEQRES"), std::string::npos) << "hop " << hop + 1 << "\n" << hops[hop];
+    }
+}
+
+/// The Schrodinger fixture with a `_pdbx_poly_seq_scheme` whose pdb_mon_id
+/// holds the label ids (ALA1, SER1), as some exports write it.
+std::string schrodinger_with_label_scheme() {
+    std::string text = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    const std::size_t at = text.find("loop_\n_struct_conn.");
+    EXPECT_NE(at, std::string::npos);
+    text.insert(at, R"(loop_
+_pdbx_poly_seq_scheme.asym_id
+_pdbx_poly_seq_scheme.entity_id
+_pdbx_poly_seq_scheme.seq_id
+_pdbx_poly_seq_scheme.mon_id
+_pdbx_poly_seq_scheme.pdb_seq_num
+_pdbx_poly_seq_scheme.pdb_mon_id
+_pdbx_poly_seq_scheme.pdb_strand_id
+A 1 1 ALA1 45 ALA1 R
+A 1 2 GLY  46 GLY  R
+A 1 3 CYS  47 CYS  R
+B 2 1 CYS  60 CYS  R
+B 2 2 GLY  61 GLY  R
+B 2 3 SER1 62 SER1 R
+)");
+    return text;
+}
+
+/// A source scheme naming the label ids does not decide the SEQRES names:
+/// the unedited molecule keeps its sequences.
+TEST(Roundtrip, SourceSchemeHoldingLabelIdsKeepsSequences) {
+    const std::string source = schrodinger_with_label_scheme();
+    OEChem::OEGraphMol mol;
+    to_oemol(MmcifDocument(source, "s").read_block(0), 0, mol);
+    const std::string text = write_blocks({record_of(mol)});
+    EXPECT_EQ(poly_seq_rows(text), poly_seq_rows(source)) << text;
+    EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
 }
 
 /// Two tokenless entities without atoms that share chain A, each with its own

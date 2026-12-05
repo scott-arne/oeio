@@ -424,12 +424,12 @@ public:
     /// without the category, which 0.7.2 and older wrote.
     std::map<std::string, std::vector<std::string>> entity_atom_chains() const;
 
-    /// \brief (asym_id, seq_id) -> mon_id and pdb_mon_id of the block's
-    /// `_pdbx_poly_seq_scheme` rows (spec 10.5). Rows with an empty asym_id,
-    /// a seq_id that is not a positive integer, an empty or null mon_id or
-    /// pdb_mon_id, or a key already seen are left out. Empty for a block
-    /// without the category.
-    SchemeNames scheme_names() const;
+    /// \brief Label component id -> the name the OEChem block's SEQRES pairs
+    /// used for it, from `_oeio_seqres_names` (spec 10.5). Rows with an empty
+    /// or null item, or a label_comp_id already seen, are left out (the first
+    /// wins). Empty for a block without the category, which 0.7.3 and older
+    /// wrote.
+    std::map<std::string, std::string> seqres_names() const;
 
 private:
     struct Impl;

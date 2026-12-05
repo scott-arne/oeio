@@ -27,6 +27,7 @@
 #include "mmcif_write_internal.h"
 #include "oeio/structure/mmcif_write.h"
 #include "pdb_format.h"
+#include "pdb_records_internal.h"
 
 namespace oeio {
 namespace structure {
@@ -939,6 +940,15 @@ OutTable entity_atom_chains_table(const Structure& s) {
         t.rows.push_back({cif_quote(e.id, "_oeio_entity_atom_chains.entity_id"),
                           chains.empty() ? "?"
                                          : cif_quote(join(chains, ","), "_oeio_entity_atom_chains.auth_asym_ids")});
+    }
+    return t;
+}
+
+OutTable seqres_names_table(const Structure& s) {
+    OutTable t{"_oeio_seqres_names", {"label_comp_id", "auth_comp_id"}, {}};
+    for (const auto& [label, author] : seqres_names(s)) {
+        t.rows.push_back({cif_quote(label, "_oeio_seqres_names.label_comp_id"),
+                          cif_quote(author, "_oeio_seqres_names.auth_comp_id")});
     }
     return t;
 }

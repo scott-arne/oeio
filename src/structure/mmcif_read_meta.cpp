@@ -1749,19 +1749,15 @@ std::map<std::string, std::vector<std::string>> ParsedMetadata::entity_atom_chai
     return out;
 }
 
-SchemeNames ParsedMetadata::scheme_names() const {
+std::map<std::string, std::string> ParsedMetadata::seqres_names() const {
     if (impl_->doc.blocks.empty()) return {};
-    const Table rows = find_table(impl_->doc.blocks[0], "_pdbx_poly_seq_scheme");
-    SchemeNames out;
+    const Table rows = find_table(impl_->doc.blocks[0], "_oeio_seqres_names");
+    std::map<std::string, std::string> out;
     for (std::size_t row = 0; row < rows.rows(); ++row) {
-        const std::string asym_id = rows.str(row, "asym_id", "");
-        const std::string mon_id = rows.str(row, "mon_id", "");
-        const std::string pdb_mon_id = rows.str(row, "pdb_mon_id", "");
-        int seq_id = 0;
-        if (asym_id.empty() || mon_id.empty() || pdb_mon_id.empty() ||
-            !parse_int(rows.str(row, "seq_id", ""), seq_id) || seq_id < 1)
-            continue;
-        out.emplace(std::make_pair(asym_id, seq_id), SchemeName{mon_id, pdb_mon_id});
+        const std::string label = rows.str(row, "label_comp_id", "");
+        const std::string author = rows.str(row, "auth_comp_id", "");
+        if (label.empty() || author.empty()) continue;
+        out.emplace(label, author);
     }
     return out;
 }

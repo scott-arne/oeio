@@ -337,11 +337,11 @@ void clear_mapped_families(Structure& s) {
     const bool explicit_models = s.meta.model_numbers_explicit;
     // SEQRES read in pass 2 still renders under the names the block
     // recorded (spec 10.5).
-    SchemeNames scheme_names = std::move(s.meta.scheme_names);
+    std::map<std::string, std::string> seqres_names = std::move(s.meta.seqres_names);
     s.meta = Metadata();
     s.meta.entry_id = entry_id;
     s.meta.model_numbers_explicit = explicit_models;
-    s.meta.scheme_names = std::move(scheme_names);
+    s.meta.seqres_names = std::move(seqres_names);
     s.crystal = Crystal();
     for (Entity& e : s.entities) {
         e.compnd.clear();
@@ -1210,9 +1210,10 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     // derivation.
     const bool stale = unlabelled && !s.meta.labels_derived.empty() && !rederived;
 
-    // The names the block's scheme recorded, for SEQRES rendering from here
-    // on (spec 10.5). Set after rederive_label_ids, which can replace s.
-    if (parsed) s.meta.scheme_names = parsed->scheme_names();
+    // The names the block's SEQRES pairs were rendered with, for SEQRES
+    // rendering from here on (spec 10.5). Set after rederive_label_ids, which
+    // can replace s.
+    if (parsed) s.meta.seqres_names = parsed->seqres_names();
 
     // Pass 2: the PDB pairs win for every mapped family, but only when they
     // say something the block does not, so an unedited mmCIF -> OEMol ->

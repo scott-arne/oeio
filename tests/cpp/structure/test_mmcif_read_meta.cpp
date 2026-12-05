@@ -1562,20 +1562,16 @@ TEST(MmcifMeta, EntityAtomChainsByEntity) {
     EXPECT_EQ(ParsedMetadata("data_t\n_entry.id x\n").entity_atom_chains(), Map{});
 }
 
-/// Rows the accessor skips: a null pdb_mon_id, a non-numeric or non-positive
-/// seq_id, a null asym_id, a null or empty mon_id, and a repeated key (the
-/// first row wins).
-TEST(MmcifMeta, SchemeNamesByPosition) {
+/// Rows the accessor skips: a null or empty label_comp_id, a null or empty
+/// auth_comp_id, and a repeated label_comp_id (the first row wins). Identity
+/// rows are kept: they tell a block with the category from one without.
+TEST(MmcifMeta, SeqresNamesByLabelId) {
     const std::string text =
-        "data_t\nloop_\n_pdbx_poly_seq_scheme.asym_id\n_pdbx_poly_seq_scheme.seq_id\n"
-        "_pdbx_poly_seq_scheme.mon_id\n_pdbx_poly_seq_scheme.pdb_mon_id\n"
-        "A 1 ALA1 ALA\nA 2 GLY GLY\nA 3 SER1 ?\nA x CYS CYS\nA 0 CYS CYS\n. 4 CYS CYS\n"
-        "A 5 ? CYS\nA 6 '' CYS\nA 1 ALA1 VAL\nB 1 HIS HIE\n";
-    EXPECT_EQ(ParsedMetadata(text).scheme_names(),
-              (SchemeNames{{{"A", 1}, SchemeName{"ALA1", "ALA"}},
-                           {{"A", 2}, SchemeName{"GLY", "GLY"}},
-                           {{"B", 1}, SchemeName{"HIS", "HIE"}}}));
-    EXPECT_TRUE(ParsedMetadata("data_t\n_entry.id x\n").scheme_names().empty());
+        "data_t\nloop_\n_oeio_seqres_names.label_comp_id\n_oeio_seqres_names.auth_comp_id\n"
+        "ALA1 ALA\nGLY GLY\nSER1 ?\n? CYS\n'' CYS\nTRP ''\nALA1 VAL\nHIS HIE\n";
+    EXPECT_EQ(ParsedMetadata(text).seqres_names(),
+              (std::map<std::string, std::string>{{"ALA1", "ALA"}, {"GLY", "GLY"}, {"HIS", "HIE"}}));
+    EXPECT_TRUE(ParsedMetadata("data_t\n_entry.id x\n").seqres_names().empty());
 }
 
 }  // namespace
