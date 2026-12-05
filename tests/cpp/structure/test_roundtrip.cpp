@@ -3930,4 +3930,78 @@ TEST(Roundtrip, BlockNamesOfARecordStreamAreValidCif) {
     EXPECT_EQ(names.size(), 5u);
 }
 
+/// The `_entity_poly_seq` rows of \p text as (entity_id, num, mon_id).
+std::vector<std::vector<std::string>> poly_seq_rows(const std::string& text) {
+    const gemmi::cif::Document doc = gemmi::cif::read_memory(text.data(), text.size(), "rows");
+    gemmi::cif::Block block = doc.blocks.at(0);
+    std::vector<std::vector<std::string>> rows;
+    for (const auto& row : block.find("_entity_poly_seq.", {"entity_id", "num", "mon_id"})) {
+        rows.push_back({row[0], row[1], row[2]});
+    }
+    return rows;
+}
+
+/// Entity id -> sequence, for comparing sequences across a round trip.
+std::map<std::string, std::vector<std::string>> sequences_of(const Structure& s) {
+    std::map<std::string, std::vector<std::string>> out;
+    for (const Entity& e : s.entities) {
+        if (!e.sequence.empty()) out[e.id] = e.sequence;
+    }
+    return out;
+}
+
+/// A Schrodinger file's sequences use label variants (ALA1, SER1). An
+/// unedited molecule must render the SEQRES its pairs hold, so pass 2 does
+/// not run and the block's sequences come back exactly (spec 10.4).
+TEST(Roundtrip, SchrodingerUneditedKeepsItsSequences) {
+    const std::string source = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    const Structure s = MmcifDocument(source, "s").read_block(0);
+    ASSERT_FALSE(poly_seq_rows(source).empty());
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const std::string text = write_blocks({record_of(mol)});
+    // The exact rows: entity ids, num values and mon_ids, ALA1 and SER1 included.
+    EXPECT_EQ(poly_seq_rows(text), poly_seq_rows(source)) << text;
+    EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// A residue the caller renames in the OEMol (GLY to ALA) must not be taken
+/// for a label variant: the block's sequence and SEQRES stay as they were,
+/// and nothing passes through (the fallback maps only ids SEQRES cannot hold).
+TEST(Roundtrip, RenamedResidueIsNotTakenForAVariant) {
+    const Structure s = MmcifDocument(passthrough_compnd_with_seqres("A"), "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
+        if (std::string(r.GetName()) != "GLY") continue;
+        r.SetName("ALA");
+        OEChem::OEAtomSetResidue(atom, r);
+    }
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].sequence, (std::vector<std::string>{"GLY"})) << text;
+    EXPECT_EQ(record_lines(back, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    1  GLY"})) << text;
+}
+
+/// Removing the SEQRES pairs is an edit: pass 2 runs, so the written
+/// sequences are not the block's rows with their variant ids (spec 10.4).
+TEST(Roundtrip, SchrodingerSeqresRemovalIsAnEdit) {
+    const Structure s = MmcifDocument(
+        oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")), "s").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        if (std::string(p->GetTag()) != "SEQRES") pairs.emplace_back(p->GetTag(), p->GetValue());
+    }
+    OEChem::OEClearPDBData(mol);
+    for (const auto& [tag, value] : pairs) OEChem::OEAddPDBData(mol, tag, value);
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_NE(sequences_of(back), sequences_of(s)) << text;
+}
+
 }  // namespace

@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   molecules whose residues all carry label ids; molecules with a residue
   lacking them (PDB-origin records, or merged-in atoms without an entity id)
   keep the earlier behaviour.
+- **Schrodinger files keep their sequences through an OEMol.** Reading a
+  Schrodinger mmCIF, whose sequences use component variants such as ALA1,
+  and writing it back through an OEMol lost `_entity_poly_seq` and wrote
+  the SEQRES records as passthrough text, even with no edit. The sequences
+  now come back as read.
 
 ## [0.7.2] - 2026-12-04
 

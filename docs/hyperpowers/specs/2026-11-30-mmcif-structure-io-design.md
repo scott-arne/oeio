@@ -1437,7 +1437,12 @@ found. Terms are those of section 10.3.
   - `author_names` gains a fallback: a residue of models[0] with no
     `label_comp_id`, an entity id and a label sequence number within its
     entity's sequence maps that sequence entry to the residue's name, when
-    the entry differs from the name. Residues with `label_comp_id` keep
+    the entry differs from the name and is longer than three characters (a
+    label variant SEQRES cannot hold): an unrestricted mapping would take a
+    residue the caller renamed in the OEMol for a variant, and pass 2's
+    re-render would then pass the SEQRES group through. Known limit: a
+    three-character label variant (an Amber-style HIE labelled HIS) is not
+    mapped, so such a molecule still runs pass 2, as in 0.7.2. Residues with `label_comp_id` keep
     today's mapping, so files read from mmCIF or PDB render as now.
   - An unedited Schrodinger molecule then renders the SEQRES its pairs hold,
     pass 2 does not run, and the block's sequences, row ids and variant ids
@@ -1450,7 +1455,8 @@ found. Terms are those of section 10.3.
     treated as edited: pass 2 runs, so the written sequences are no longer
     the block's rows with their variant ids (Assumption: without SEQRES,
     pass 2 leaves chain R's entities without the block's `ALA1`/`SER1`
-    sequences, validate via this test before writing its assertion).
+    sequences, validate via this test before writing its assertion), and a
+    residue renamed in the OEMol keeps the block's sequence and SEQRES.
 - **SEQRES chains shared by several entities.** Verified on 0.7.2: when pass
   2 runs, a SEQRES chain listed by two entities (the Schrodinger chain R,
   with atoms and COMPND tokens; or two atomless tokenless entities after the

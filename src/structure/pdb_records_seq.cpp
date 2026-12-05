@@ -268,15 +268,32 @@ std::vector<ChainSequence> seqres_chain_order(const std::vector<Entity>& entitie
 
 /// SEQRES names a residue by its author name, so a label component variant
 /// (Schrodinger's "ALA1") maps to the author name its residues in models[0]
-/// carry; any other id is written as is.
-std::map<std::string, std::string> author_names(const std::vector<Model>& models) {
+/// carry; any other id is written as is. from_oemol renders the block's
+/// records to decide whether pass 2 runs before residues carry
+/// label_comp_id, so a residue without one maps the entry of its entity's
+/// sequence at its label position instead; only entries longer than three
+/// characters, which SEQRES cannot hold, are mapped that way, so a residue
+/// renamed after reading still reads as an edit (spec 10.4).
+std::map<std::string, std::string> author_names(const std::vector<Model>& models,
+                                                const std::vector<Entity>& entities) {
     std::map<std::string, std::string> names;
     if (models.empty()) return names;
+    std::map<std::string, const Entity*> by_id;
+    for (const Entity& e : entities) by_id.emplace(e.id, &e);
     for (const Chain& c : models[0].chains) {
         for (const Residue& r : c.residues) {
-            if (!r.label_comp_id.empty() && r.label_comp_id != r.name) {
-                names.emplace(r.label_comp_id, r.name);
+            if (!r.label_comp_id.empty()) {
+                if (r.label_comp_id != r.name) names.emplace(r.label_comp_id, r.name);
+                continue;
             }
+            if (r.entity_id.empty() || !r.label_seq_id) continue;
+            const auto e = by_id.find(r.entity_id);
+            if (e == by_id.end()) continue;
+            const std::vector<std::string>& sequence = e->second->sequence;
+            const int n = *r.label_seq_id;
+            if (n < 1 || n > static_cast<int>(sequence.size())) continue;
+            const std::string& id = sequence[static_cast<std::size_t>(n - 1)];
+            if (id.size() > 3 && id != r.name) names.emplace(id, r.name);
         }
     }
     return names;
@@ -392,7 +409,7 @@ bool assign_sequences(const std::vector<SeqresBlock>& blocks, const std::vector<
 /// another sequence, and the mmCIF categories keep it.
 void render_seqres(const std::vector<Entity>& entities, const std::vector<Model>& models,
                    std::vector<PdbRecord>& out) {
-    const std::map<std::string, std::string> names = author_names(models);
+    const std::map<std::string, std::string> names = author_names(models, entities);
     for (const ChainSequence& c : seqres_chain_order(entities, models)) {
         std::vector<std::string> sequence;
         for (const Entity* e : c.entities) {
