@@ -1180,8 +1180,8 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     // label ids keeps the earlier behaviour, as a block without the category
     // does. The pass-2 seed below needs the same membership to tell atomless
     // chains apart.
-    const bool fully_labelled = polymer_labelled(built);
-    if (parsed && fully_labelled) recorded = parsed->entity_atom_chains();
+    const bool polymers_labelled = polymer_labelled(built);
+    if (parsed && polymers_labelled) recorded = parsed->entity_atom_chains();
     for (Entity& e : s.entities) {
         if (!is_polymer_entity(e) || !e.compnd.empty()) continue;
         listed[e.id] = e.strand_ids;
@@ -1242,14 +1242,14 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
         // still have a SEQRES block: without them a sequence on an atomless
         // strand would find no entity (spec 10.3). A chain dropped from SEQRES
         // is not seeded, so it stays dropped. The extra seed applies only to
-        // a fully labelled molecule: until label ids are derived again,
-        // atom_chains finds no atoms for unlabelled residues, so every listed
-        // chain would look atomless.
+        // a molecule whose polymer residues all carry label ids: until label
+        // ids are derived again, atom_chains finds no atoms for unlabelled
+        // residues, so every listed chain would look atomless.
         std::set<std::string> sequenced;
         std::set<std::string> occupied;
         // The seed replaces the strand ids pass 1 ruled.
         ruled.clear();
-        if (fully_labelled) {
+        if (polymers_labelled) {
             sequenced = seqres_chains(pairs);
             occupied = polymer_atom_chains(s);
         }
@@ -1257,7 +1257,7 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
             if (!is_polymer_entity(e)) continue;
             std::vector<std::string> seed = atom_chains(s, e.id);
             const auto list = listed.find(e.id);
-            if (fully_labelled && list != listed.end()) {
+            if (polymers_labelled && list != listed.end()) {
                 for (const std::string& c : list->second) {
                     if (occupied.count(c) == 0 && sequenced.count(c) != 0 &&
                         std::find(seed.begin(), seed.end(), c) == seed.end())

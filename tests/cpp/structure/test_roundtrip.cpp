@@ -4002,6 +4002,10 @@ TEST(Roundtrip, SchrodingerSeqresRemovalIsAnEdit) {
     const std::string text = write_blocks({record_of(mol)});
     const Structure back = MmcifDocument(text, "w").read_block(0);
     EXPECT_NE(sequences_of(back), sequences_of(s)) << text;
+    // Pass 2 renders no SEQRES for the shared chain, so no entity keeps a
+    // sequence and the block writes no `_entity_poly_seq` at all.
+    EXPECT_TRUE(sequences_of(back).empty()) << text;
+    EXPECT_EQ(text.find("_entity_poly_seq"), std::string::npos) << text;
 }
 
 /// The same with pass 2 forced: the chain R that two entities share keeps
@@ -4077,6 +4081,62 @@ TEST(Roundtrip, SharedChainSplitDoesNotDependOnChainOrder) {
     ASSERT_EQ(before, (std::map<std::string, std::vector<std::string>>{{"1", {"ALA1"}}, {"2", {"GLY"}}}));
     ASSERT_EQ(record_lines(s, "SEQRES"),
               (std::vector<std::string>{"SEQRES   1 C    1  ALA", "SEQRES   1 A    2  ALA GLY"}));
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), before) << text;
+}
+
+/// Entity 1 (variant sequence ALA1) lives on chains A and C, entity 2 on A
+/// alone, and the shared chain A is listed before entity 2's own chain: the
+/// relaxed single-owner branch of assign_sequences decides the shared block.
+std::string variant_entity_sharing_chain_a_listed_first() {
+    return std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'FIRST'
+2 polymer 'SECOND'
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A,C
+2 'polypeptide(L)' A
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 ALA1
+2 1 GLY
+)") + PASSTHROUGH_COMPND +
+           atom_site_with("ATOM   1 N N  . ALA1 A 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 1 ALA A N  1\n"
+                          "ATOM   2 C CA . ALA1 A 1 1 ? 1.458 0.000 0.000 1.00 10.00 ? 1 ALA A CA 1\n"
+                          "ATOM   3 N N  . GLY  B 2 1 ? 5.000 0.000 0.000 1.00 10.00 ? 2 GLY A N  1\n"
+                          "ATOM   4 C CA . GLY  B 2 1 ? 6.458 0.000 0.000 1.00 10.00 ? 2 GLY A CA 1\n"
+                          "ATOM   5 N N  . ALA1 C 1 1 ? 9.000 0.000 0.000 1.00 10.00 ? 1 ALA C N  1\n"
+                          "ATOM   6 C CA . ALA1 C 1 1 ? 9.458 0.000 0.000 1.00 10.00 ? 1 ALA C CA 1\n");
+}
+
+/// Unedited, the molecule round-trips without pass 2: the block's rows come
+/// back and no SEQRES passes through as text.
+TEST(Roundtrip, SharedChainListedFirstKeepsSequencesUnedited) {
+    const Structure s = MmcifDocument(variant_entity_sharing_chain_a_listed_first(), "t").read_block(0);
+    const std::map<std::string, std::vector<std::string>> before = sequences_of(s);
+    ASSERT_EQ(before, (std::map<std::string, std::vector<std::string>>{{"1", {"ALA1"}}, {"2", {"GLY"}}}));
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), before) << text;
+    EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// With pass 2 forced, the relaxed single-owner branch accepts the shared
+/// chain listed first and both entities keep their sequences.
+TEST(Roundtrip, SharedChainListedFirstKeepsSequencesInPass2) {
+    const Structure s = MmcifDocument(variant_entity_sharing_chain_a_listed_first(), "t").read_block(0);
+    const std::map<std::string, std::vector<std::string>> before = sequences_of(s);
     const std::string text = written_after_pairs_pass(s);
     const Structure back = MmcifDocument(text, "w").read_block(0);
     EXPECT_EQ(sequences_of(back), before) << text;

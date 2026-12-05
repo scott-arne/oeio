@@ -1442,12 +1442,18 @@ found. Terms are those of section 10.3.
     residue the caller renamed in the OEMol for a variant, and pass 2's
     re-render would then pass the SEQRES group through. Known limit: a
     three-character label variant (an Amber-style HIE labelled HIS) is not
-    mapped, so such a molecule still runs pass 2, as in 0.7.2. Residues with `label_comp_id` keep
-    today's mapping, so files read from mmCIF or PDB render as now.
+    mapped, so such a molecule still runs pass 2, as in 0.7.2. Residues
+    with `label_comp_id` keep today's mapping, so files read from mmCIF or
+    PDB render as now.
   - An unedited Schrodinger molecule then renders the SEQRES its pairs hold,
     pass 2 does not run, and the block's sequences, row ids and variant ids
     are kept. Removing the SEQRES pair from such a molecule now counts as an
     edit (today the block renders no SEQRES either, so it went unnoticed).
+    Known limit: renaming a residue at a label-variant position (ALA1
+    renamed ALA to VAL in the OEMol) still loses the shared chain's
+    sequences, because the fallback takes the renamed residue's name for
+    the variant; tracked in `BACKLOG.md` ("Renaming a residue at a
+    label-variant position loses the shared chain's sequences").
   - Tests (gtest): `schrodinger_style.cif` through to_oemol and from_oemol,
     unedited, writes the fixture's `_entity_poly_seq` rows exactly (entity
     ids, `num` values and mon_ids, `ALA1` and `SER1` included) and no SEQRES

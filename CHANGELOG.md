@@ -30,8 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schrodinger files keep their sequences through an OEMol.** Reading a
   Schrodinger mmCIF, whose sequences use component variants such as ALA1,
   and writing it back through an OEMol lost `_entity_poly_seq` and wrote
-  the SEQRES records as passthrough text, even with no edit. The sequences
-  now come back as read.
+  the SEQRES records as passthrough text, even with no edit. For an
+  unedited molecule whose label variants are longer than three characters
+  (such as ALA1), and for edits to other PDB pairs, the sequences now come
+  back as read.
 - **Entities sharing one chain keep their sequences after an edit.** When
   two polymer entities share an author chain (one SEQRES block), editing any
   other PDB pair of an OEMol made the whole SEQRES group pass through as
