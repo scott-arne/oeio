@@ -231,6 +231,23 @@
   or water never reaches the chains they read, so it no longer turns them
   off. Rejected: keeping the gate on every residue (a docked ligand without
   an entity id switched both fixes off).
+- **SEQRES author names come from the block's scheme, by position.** Added
+  in the fifth backlog round (section 10.5). Before residues carry
+  `label_comp_id`, `author_names` takes a residue's author name from the
+  `_pdbx_poly_seq_scheme` row the block holds for its label position
+  (`pdb_mon_id`, written by `to_oemol` together with the SEQRES pairs),
+  not from the residue's current name, for ids of any length; it falls back
+  to the residue inference of section 10.4 where the block has no such
+  row. A residue renamed in the OEMol then no longer changes the rendered
+  SEQRES, while an edited SEQRES pair still differs from it. Rejected: a new
+  private category recording each variant's author name (it duplicates the
+  scheme, and only molecules written after the change would carry it);
+  recording the SEQRES as written and comparing the pairs with it (it
+  duplicates SEQRES state and needs restore logic of its own); learning
+  each variant's name from the pairs (a SEQRES edit at a variant that
+  occurs once would read as unedited and be lost); a name per id instead
+  of per position (the writer maps first match in residue order, so one
+  label id with several author names would render differently).
 
 ## 1. Summary
 
@@ -1102,8 +1119,8 @@ the written file.
 ## 10. Delivery stages
 
 The original plan has four stages in dependency order, a fifth added after
-the final review and a sixth for its backlog; a seventh, an eighth and a
-ninth are follow-up plans of their own, for the backlogs left after merges.
+the final review and a sixth for its backlog; the seventh to the tenth are
+follow-up plans of their own, for the backlogs left after merges.
 Each stage ends with its tests green and leaves the library
 releasable (the new handler is registered only in stage 4).
 
@@ -1133,6 +1150,8 @@ releasable (the new handler is registered only in stage 4).
 9. **Fourth backlog round** (added after the third): the entries left in
    `BACKLOG.md` and the Schrodinger SEQRES loss found while investigating
    them, section 10.4.
+10. **Fifth backlog round** (added after the 0.7.3 release): the entry the
+    fourth round deferred to `BACKLOG.md`, section 10.5.
 
 ### 10.1 Backlog round
 
@@ -1440,20 +1459,20 @@ found. Terms are those of section 10.3.
     the entry differs from the name and is longer than three characters (a
     label variant SEQRES cannot hold): an unrestricted mapping would take a
     residue the caller renamed in the OEMol for a variant, and pass 2's
-    re-render would then pass the SEQRES group through. Known limit: a
-    three-character label variant (an Amber-style HIE labelled HIS) is not
-    mapped, so such a molecule still runs pass 2, as in 0.7.2. Residues
+    re-render would then pass the SEQRES group through. Known limit, lifted
+    in section 10.5: a three-character label variant (an Amber-style HIE
+    labelled HIS) is not mapped, so such a molecule still runs pass 2, as in
+    0.7.2. Residues
     with `label_comp_id` keep today's mapping, so files read from mmCIF or
     PDB render as now.
   - An unedited Schrodinger molecule then renders the SEQRES its pairs hold,
     pass 2 does not run, and the block's sequences, row ids and variant ids
     are kept. Removing the SEQRES pair from such a molecule now counts as an
     edit (today the block renders no SEQRES either, so it went unnoticed).
-    Known limit: renaming a residue at a label-variant position (ALA1
-    renamed ALA to VAL in the OEMol) still loses the shared chain's
-    sequences, because the fallback takes the renamed residue's name for
-    the variant; tracked in `BACKLOG.md` ("Renaming a residue at a
-    label-variant position loses the shared chain's sequences").
+    Known limit, lifted in section 10.5: renaming a residue at a
+    label-variant position (ALA1 renamed ALA to VAL in the OEMol) still
+    loses the shared chain's sequences, because the fallback takes the
+    renamed residue's name for the variant.
   - Tests (gtest): `schrodinger_style.cif` through to_oemol and from_oemol,
     unedited, writes the fixture's `_entity_poly_seq` rows exactly (entity
     ids, `num` values and mon_ids, `ALA1` and `SER1` included) and no SEQRES
@@ -1505,6 +1524,74 @@ found. Terms are those of section 10.3.
 - **CHANGELOG.md.** The `[Unreleased]` Fixed entries say "polymer residues
   lacking label ids" where they now say any residue, and gain entries for
   the Schrodinger sequences and the shared SEQRES chains.
+
+### 10.5 Fifth backlog round
+
+The one `BACKLOG.md` entry the fourth round deferred ("Renaming a residue at
+a label-variant position loses the shared chain's sequences") is resolved
+here, under the rules of section 10.1; with it goes the three-character
+known limit of section 10.4. Terms are those of sections 10.3 and 10.4.
+
+- **The defect.** Verified on 0.7.3: in `schrodinger_style.cif` through an
+  OEMol, renaming the residue at the `ALA1` position from ALA to VAL makes
+  the section 10.4 fallback map `ALA1` to VAL, so the block renders SEQRES
+  with VAL where the pairs say ALA, pass 2 runs, `split_shared_chain`
+  rejects chain R, and every `_entity_poly_seq` on it is lost (the SEQRES
+  passes through as text). A rename at a three-character position keeps the
+  sequence, because the fallback skips such entries. The pass-2 decision
+  cannot tell this rename apart from an edited SEQRES pair from the residues
+  and pairs alone: in both, the residue and the pair disagree.
+- **What the block already records.** The OEMol block `to_oemol` writes
+  carries `_pdbx_poly_seq_scheme`, one row per (subchain, position) with
+  `mon_id` (the sequence entry, `ALA1`) and, for a position with a residue,
+  `pdb_mon_id` (that residue's name when the block and the SEQRES pairs were
+  written, ALA). Blocks written by 0.7.2 and 0.7.3 carry it too.
+- **Recorded author names.** `from_oemol` reads, in pass 1, the block's
+  scheme rows into a table keyed by (`asym_id`, `seq_id`) giving
+  `pdb_mon_id`; rows with an empty or null `pdb_mon_id`, a non-numeric
+  `seq_id`, or a key already seen are skipped. A `ParsedMetadata` accessor
+  returns the table, as `entity_atom_chains()` does for its category. The
+  table is kept on a new `Metadata` field that only `from_oemol` fills: no
+  reader sets it and no writer stores it, so files read from mmCIF or PDB,
+  and the blocks and files written, are as now. `clear_mapped_families`
+  leaves it in place, so pass 2 sees it.
+- **`author_names` with recorded names.** A residue with `label_comp_id`
+  maps as now. For a residue without one, with an entity id and a label
+  sequence number within its entity's sequence, the author name is the
+  recorded name at its (`label_asym_id`, `label_seq_id`) when the table has
+  one, for sequence entries of any length; the entry maps to it when the two
+  differ. Without a recorded name, the section 10.4 inference applies
+  (entries longer than three characters, the residue's own name). The
+  residues are visited in model order, first match per id as now, so the
+  map equals the one the writer used for the pairs. `render_seqres`,
+  `split_shared_chain` and `assign_sequences` reach the table through the
+  Structure they already read. Assumption: residues of a molecule written by
+  `to_oemol` carry `label_asym_id` and `label_seq_id` at the pass-2
+  decision, validate via the first behaviour test below.
+- **Behaviour** (Schrodinger fixture unless stated):
+  - the residue at the `ALA1` position renamed to VAL, pairs untouched: no
+    pass 2; `_entity_poly_seq` keeps the fixture's rows (`ALA1` and `SER1`
+    included) and no SEQRES `_oeio_pdb_record` is written;
+  - the same with another family's pair edited (pass 2 forced): chain R
+    splits and both entities keep their sequences;
+  - a SEQRES pair edited at a variant position, residues untouched: still an
+    edit; chain R passes through as text, as now;
+  - the residue and the SEQRES pair renamed alike (the same mutation in
+    both): read as a pair edit, so chain R passes through as text. Today the
+    residue's name masks the pair edit and the block's sequence is kept,
+    dropping the edited SEQRES; the change is deliberate;
+  - a three-character label variant (label `HIS`, author HIE), unedited, on
+    a chain shared by two entities: no pass 2, both sequences kept;
+  - a residue renamed at an ordinary position: as now, sequence kept;
+  - a block without `_pdbx_poly_seq_scheme`: as 0.7.3.
+- **Tests (gtest).** One per behaviour case above, through `to_oemol` and
+  `from_oemol` with the block edited where a case needs it (scheme rows
+  removed, a three-character variant fixture built in the test), and a
+  `ParsedMetadata` test for the table (skipped rows included). The
+  existing round-trip tests keep their results.
+- **Docs.** Section 10.4's two known limits point here; `CHANGELOG.md`
+  gains a Fixed entry under `[Unreleased]`; the `BACKLOG.md` entry is
+  removed and the empty file deleted (section 10.1 rules).
 
 ## 11. Out of scope
 
