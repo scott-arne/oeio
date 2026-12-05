@@ -8,6 +8,7 @@
 /// declared up front so later stages add definitions without touching callers.
 
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -92,7 +93,13 @@ void read_compnd_source(const std::vector<PdbRecord>& records, Structure& s);
 
 // DBREF, DBREF1, DBREF2, SEQADV, SEQRES, MODRES.
 void write_seq(const Structure& s, std::vector<PdbRecord>& out);
-void read_seq(const std::vector<PdbRecord>& records, Structure& s);
+/// \brief Entity id -> the sequence the entity held before the records were
+/// parsed (the OEMol block's sequences in from_oemol's pass 2). SEQRES uses
+/// them only to split a chain several entities list (spec 10.4).
+using SequenceHints = std::map<std::string, std::vector<std::string>>;
+
+void read_seq(const std::vector<PdbRecord>& records, Structure& s, const SequenceHints& hints = {});
+void from_pdb_records(const std::vector<PdbRecord>& records, Structure& s, const SequenceHints& hints);
 
 // HET, HETNAM, HETSYN, FORMUL.
 void write_het(const Structure& s, std::vector<PdbRecord>& out);

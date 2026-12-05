@@ -1216,6 +1216,12 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
             block.extra_pdb_records = s.extra_pdb_records;
             block.extra_pdb_positions = s.extra_pdb_positions;
         }
+        // The block's sequences, which clear_mapped_families drops, let SEQRES
+        // split a chain several entities list when it is unedited (spec 10.4).
+        SequenceHints hints;
+        for (const Entity& e : s.entities) {
+            if (!e.sequence.empty()) hints.emplace(e.id, e.sequence);
+        }
         clear_mapped_families(s);
         // Without COMPND CHAIN lists, SEQRES finds its entity through the
         // chains whose atoms belong to it and, for a tokenless entity, through
@@ -1245,7 +1251,7 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
             }
             e.strand_ids = seed;
         }
-        from_pdb_records(pairs, s);
+        from_pdb_records(pairs, s, hints);
         // Entities the block lacks come from what pass 2 edited (the other
         // family, SEQRES) and keep their values. An unedited family gives one
         // of them tokens only by decoding passthrough text the block held;

@@ -344,28 +344,90 @@ std::string next_entity_id(const std::vector<Entity>& entities) {
     return std::to_string(highest + 1);
 }
 
+/// \p ids under their SEQRES (author) names.
+std::vector<std::string> mapped_names(const std::vector<std::string>& ids,
+                                      const std::map<std::string, std::string>& names) {
+    std::vector<std::string> out;
+    out.reserve(ids.size());
+    for (const std::string& id : ids) {
+        const auto it = names.find(id);
+        out.push_back(it == names.end() ? id : it->second);
+    }
+    return out;
+}
+
+/// A SEQRES chain several entities list (\p owners, indexes of entities that
+/// existed before SEQRES) is accepted when its names equal the owners' hinted
+/// sequences concatenated in the order the writer renders them, each mapped
+/// to its author name; each owner then takes its hinted sequence, variant ids
+/// included. Anything else is an edit nothing can split without guessing.
+bool split_shared_chain(const SeqresBlock& b, const std::vector<std::size_t>& owners,
+                        const std::vector<Model>& models, const SequenceHints& hints,
+                        std::vector<Entity>& entities, std::vector<bool>& assigned) {
+    std::vector<Entity> hinted = entities;
+    for (const std::size_t i : owners) {
+        if (i >= assigned.size()) return false;
+        const auto h = hints.find(entities[i].id);
+        if (h == hints.end() || h->second.empty()) return false;
+        hinted[i].sequence = h->second;
+    }
+    const std::map<std::string, std::string> names = author_names(models, hinted);
+    // An owner an earlier single-owner chain already gave a sequence (its
+    // author names) must name the same residues as its hint, whichever chain
+    // SEQRES listed first.
+    for (const std::size_t i : owners) {
+        if (assigned[i] && entities[i].sequence != hinted[i].sequence &&
+            entities[i].sequence != mapped_names(hinted[i].sequence, names))
+            return false;
+    }
+    std::vector<std::string> expected;
+    for (const ChainSequence& c : seqres_chain_order(hinted, models)) {
+        if (c.chain != b.chain) continue;
+        for (const Entity* e : c.entities) {
+            const std::vector<std::string> part = mapped_names(e->sequence, names);
+            expected.insert(expected.end(), part.begin(), part.end());
+        }
+    }
+    if (expected != b.names) return false;
+    for (const std::size_t i : owners) {
+        entities[i].sequence = hints.at(entities[i].id);
+        assigned[i] = true;
+    }
+    return true;
+}
+
 /// Assigns each block's sequence to an entity in \p entities.
 ///
 /// Chains already listed by an entity (COMPND CHAIN) keep that entity; when no
 /// entity lists any chain, identical sequences share a new entity. Returns
 /// false for anything that would make the writer emit different SEQRES.
 bool assign_sequences(const std::vector<SeqresBlock>& blocks, const std::vector<Model>& models,
-                      std::vector<Entity>& entities) {
+                      std::vector<Entity>& entities, const SequenceHints& hints) {
     const std::size_t existing = entities.size();
     const bool chains_assigned = std::any_of(entities.begin(), entities.end(),
         [](const Entity& e) { return !e.strand_ids.empty(); });
     std::vector<bool> assigned(existing, false);
     for (const SeqresBlock& b : blocks) {
-        std::size_t owner = entities.size();
+        std::vector<std::size_t> owners;
         for (std::size_t i = 0; i < entities.size(); ++i) {
             const auto& chains = entities[i].strand_ids;
-            if (std::find(chains.begin(), chains.end(), b.chain) == chains.end()) continue;
-            if (owner != entities.size()) return false;  // chain listed by two entities
-            owner = i;
+            if (std::find(chains.begin(), chains.end(), b.chain) != chains.end()) owners.push_back(i);
         }
+        if (owners.size() > 1) {
+            // A chain several entities list: only an unedited SEQRES can be split.
+            if (!split_shared_chain(b, owners, models, hints, entities, assigned)) return false;
+            continue;
+        }
+        const std::size_t owner = owners.empty() ? entities.size() : owners.front();
         if (owner < existing) {
-            if (assigned[owner] && entities[owner].sequence != b.names) return false;
-            entities[owner].sequence = b.names;
+            if (assigned[owner] && entities[owner].sequence != b.names) {
+                // The owner's sequence came from a shared chain with its
+                // variant ids; this chain must name the same residues.
+                if (mapped_names(entities[owner].sequence, author_names(models, entities)) != b.names)
+                    return false;
+            } else {
+                entities[owner].sequence = b.names;
+            }
             assigned[owner] = true;
         } else if (owner != entities.size()) {
             entities[owner].sequence = b.names;  // entity created for an earlier chain
@@ -413,10 +475,8 @@ void render_seqres(const std::vector<Entity>& entities, const std::vector<Model>
     for (const ChainSequence& c : seqres_chain_order(entities, models)) {
         std::vector<std::string> sequence;
         for (const Entity* e : c.entities) {
-            for (const std::string& id : e->sequence) {
-                const auto it = names.find(id);
-                sequence.push_back(it == names.end() ? id : it->second);
-            }
+            const std::vector<std::string> part = mapped_names(e->sequence, names);
+            sequence.insert(sequence.end(), part.begin(), part.end());
         }
         const bool fits = c.chain.size() <= 1 && std::all_of(sequence.begin(), sequence.end(), [](const std::string& n) {
                               return n.size() <= 3;
@@ -438,7 +498,7 @@ void write_seq(const Structure& s, std::vector<PdbRecord>& out) {
     render_modres(modres, out);
 }
 
-void read_seq(const std::vector<PdbRecord>& records, Structure& s) {
+void read_seq(const std::vector<PdbRecord>& records, Structure& s, const SequenceHints& hints) {
     s.dbrefs.clear();
     s.seqadvs.clear();
     s.modres.clear();
@@ -463,10 +523,10 @@ void read_seq(const std::vector<PdbRecord>& records, Structure& s) {
     if (!dbref.empty()) map_or_pass(dbref, parse_dbrefs, render_dbrefs, s.dbrefs, s);
     if (!seqadv.empty()) map_or_pass(seqadv, parse_seqadvs, render_seqadvs, s.seqadvs, s);
     if (!seqres.empty()) {
-        const auto decode = [&s](const std::vector<PdbRecord>& group) {
+        const auto decode = [&s, &hints](const std::vector<PdbRecord>& group) {
             std::optional<std::vector<Entity>> entities(s.entities);
             const std::optional<std::vector<SeqresBlock>> blocks = parse_seqres(group);
-            if (!blocks || !assign_sequences(*blocks, s.models, *entities)) entities.reset();
+            if (!blocks || !assign_sequences(*blocks, s.models, *entities, hints)) entities.reset();
             return entities;
         };
         const auto render = [&s](const std::vector<Entity>& entities, std::vector<PdbRecord>& out) {

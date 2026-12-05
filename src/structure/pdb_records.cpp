@@ -589,7 +589,7 @@ std::vector<PdbRecord> to_pdb_records(const Structure& s) {
     return out;
 }
 
-void from_pdb_records(const std::vector<PdbRecord>& records, Structure& s) {
+void from_pdb_records(const std::vector<PdbRecord>& records, Structure& s, const SequenceHints& hints) {
     // The pairs are the complete PDB record set, so passthrough records already
     // on the Structure (e.g. from _oeio_pdb_record) are superseded; keeping them
     // would duplicate or contradict the records re-modelled below.
@@ -612,7 +612,7 @@ void from_pdb_records(const std::vector<PdbRecord>& records, Structure& s) {
     read_remark2(families[static_cast<std::size_t>(Family::REMARK2)], s);
     // COMPND first: SEQRES assigns chains to the entities its CHAIN lists define.
     read_compnd_source(families[static_cast<std::size_t>(Family::COMPND_SOURCE)], s);
-    read_seq(families[static_cast<std::size_t>(Family::SEQ)], s);
+    read_seq(families[static_cast<std::size_t>(Family::SEQ)], s, hints);
     read_het(families[static_cast<std::size_t>(Family::HET)], s);
     read_annotations(families[static_cast<std::size_t>(Family::ANNOTATIONS)], s);
     read_remarks(families[static_cast<std::size_t>(Family::REMARKS)], s);
@@ -621,6 +621,8 @@ void from_pdb_records(const std::vector<PdbRecord>& records, Structure& s) {
     // (every wwPDB file) carries no private mmCIF item for it.
     s.meta.pdb_title_without_molecule = title_without_molecule(s);
 }
+
+void from_pdb_records(const std::vector<PdbRecord>& records, Structure& s) { from_pdb_records(records, s, {}); }
 
 }  // namespace structure
 }  // namespace oeio

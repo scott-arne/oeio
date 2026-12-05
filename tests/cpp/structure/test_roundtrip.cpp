@@ -4004,4 +4004,117 @@ TEST(Roundtrip, SchrodingerSeqresRemovalIsAnEdit) {
     EXPECT_NE(sequences_of(back), sequences_of(s)) << text;
 }
 
+/// The same with pass 2 forced: the chain R that two entities share keeps
+/// both sequences (spec 10.4).
+TEST(Roundtrip, SchrodingerPass2KeepsSharedChainSequences) {
+    const Structure s =
+        MmcifDocument(oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")), "s").read_block(0);
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), sequences_of(s)) << text;
+}
+
+/// Two tokenless entities without atoms that share chain A, each with its own
+/// sequence.
+std::string two_atomless_entities_sharing_a() {
+    return std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'FIRST'
+2 polymer 'SECOND'
+3 water WATER
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A
+2 'polypeptide(L)' A
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 GLY
+1 2 SER
+2 1 ALA
+)") + PASSTHROUGH_COMPND +
+           atom_site_with("HETATM 1 O O  . HOH B 3 . ? 5.000 0.000 0.000 0.50 20.00 ? 101 HOH A O 1\n");
+}
+
+/// An entity with a variant sequence (ALA1) that owns a chain of its own (C,
+/// listed first because it holds the atoms) and also shares chain A with
+/// another entity: the single-owner block C stores author names first, and the
+/// unedited shared block A must still be accepted (order-independent check).
+std::string variant_entity_on_own_and_shared_chain() {
+    return std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'FIRST'
+2 polymer 'SECOND'
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' C,A
+2 'polypeptide(L)' A
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 ALA1
+2 1 GLY
+)") + PASSTHROUGH_COMPND +
+           atom_site_with("ATOM   1 N N  . ALA1 C 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 1 ALA C N  1\n"
+                          "ATOM   2 C CA . ALA1 C 1 1 ? 1.458 0.000 0.000 1.00 10.00 ? 1 ALA C CA 1\n");
+}
+
+TEST(Roundtrip, SharedChainSplitDoesNotDependOnChainOrder) {
+    const Structure s = MmcifDocument(variant_entity_on_own_and_shared_chain(), "t").read_block(0);
+    const std::map<std::string, std::vector<std::string>> before = sequences_of(s);
+    ASSERT_EQ(before, (std::map<std::string, std::vector<std::string>>{{"1", {"ALA1"}}, {"2", {"GLY"}}}));
+    ASSERT_EQ(record_lines(s, "SEQRES"),
+              (std::vector<std::string>{"SEQRES   1 C    1  ALA", "SEQRES   1 A    2  ALA GLY"}));
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), before) << text;
+}
+
+TEST(Roundtrip, AtomlessEntitiesSharingAChainKeepBothSequences) {
+    const Structure s = MmcifDocument(two_atomless_entities_sharing_a(), "t").read_block(0);
+    ASSERT_EQ(record_lines(s, "SEQRES"), (std::vector<std::string>{"SEQRES   1 A    3  GLY SER ALA"}));
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back),
+              (std::map<std::string, std::vector<std::string>>{{"1", {"GLY", "SER"}}, {"2", {"ALA"}}}))
+        << text;
+}
+
+/// An edited shared SEQRES cannot be split without guessing, so it passes
+/// through as before.
+TEST(Roundtrip, EditedSharedSeqresPassesThrough) {
+    const Structure s = MmcifDocument(two_atomless_entities_sharing_a(), "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    std::vector<std::pair<std::string, std::string>> pairs;
+    bool edited = false;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        std::string value = p->GetValue();
+        if (std::string(p->GetTag()) == "SEQRES" && value.find("GLY SER ALA") != std::string::npos) {
+            value.replace(value.find("GLY SER ALA"), 11, "GLY THR ALA");
+            edited = true;
+        }
+        pairs.emplace_back(p->GetTag(), value);
+    }
+    ASSERT_TRUE(edited);
+    OEChem::OEClearPDBData(mol);
+    for (const auto& [tag, value] : pairs) OEChem::OEAddPDBData(mol, tag, value);
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_TRUE(sequences_of(back).empty()) << text;
+    EXPECT_NE(text.find("GLY THR ALA"), std::string::npos) << text;
+}
+
 }  // namespace

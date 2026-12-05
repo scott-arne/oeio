@@ -9,9 +9,3 @@ Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hy
 `restore_family` decides whether to apply the strand rule from the block's sequence, while the snapshot around `assign_label_ids` in `from_oemol` checks the entity's sequence after pass 2. When a caller adds SEQRES pairs for a recorded unsequenced entity, the rule runs in pass 2 but the snapshot skips the entity, so `note_entity` can re-add a chain the rule left out (an entity listed on A with its atoms on unlisted chain B gains B). Key both on the same test and add a test.
 
 Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-04-mmcif-backlog-round-3.md (Task 2 review)
-
-# 2026-12-04: Atomless tokenless entities sharing one author chain lose their sequences
-
-Two polymer entities with no COMPND tokens and no atoms that share one author chain render as one concatenated SEQRES block. When another PDB pair of the OEMol is edited (pass 2), both are seeded with that chain, `assign_sequences` (`src/structure/pdb_records_seq.cpp`) rejects a chain listed by two entities, and the block passes through as text, so both entities lose `_entity_poly_seq`. 0.7.2 lost them too. A fix needs a rule for splitting one concatenated SEQRES block among the entities that listed the chain.
-
-Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-04-mmcif-backlog-round-3.md (Task 3 Codex gate, declined as out of scope)
