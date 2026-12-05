@@ -13,8 +13,8 @@ import warnings
 from importlib import metadata
 from pathlib import Path
 
-__version__ = "0.7.3"
-__version_info__ = (0, 7, 3)
+__version__ = "0.7.4"
+__version_info__ = (0, 7, 4)
 
 
 _OPENEYE_COMPAT_PRELOAD_PATHS: list[str] = []
