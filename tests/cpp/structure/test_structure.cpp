@@ -30,6 +30,14 @@ TEST(StructureEqual, CoordinatesWithinWrittenPrecisionAreEqual) {
     EXPECT_TRUE(structures_equal(one_atom(), b));
 }
 
+/// No serialization carries the scheme names, so comparing them would make
+/// a Structure differ from its own round trip (spec 10.5).
+TEST(StructureEqual, SchemeNamesAreNotCompared) {
+    Structure b = one_atom();
+    b.meta.scheme_names[{"A", 1}] = SchemeName{"ALA1", "ALA"};
+    EXPECT_TRUE(structures_equal(one_atom(), b));
+}
+
 TEST(StructureEqual, CoordinatesBeyondPrecisionDifferAndReportPath) {
     Structure b = one_atom();
     b.models[0].chains[0].residues[0].atoms[0].xyz.x += 0.002;

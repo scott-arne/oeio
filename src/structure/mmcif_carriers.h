@@ -424,6 +424,13 @@ public:
     /// without the category, which 0.7.2 and older wrote.
     std::map<std::string, std::vector<std::string>> entity_atom_chains() const;
 
+    /// \brief (asym_id, seq_id) -> mon_id and pdb_mon_id of the block's
+    /// `_pdbx_poly_seq_scheme` rows (spec 10.5). Rows with an empty asym_id,
+    /// a seq_id that is not a positive integer, an empty or null mon_id or
+    /// pdb_mon_id, or a key already seen are left out. Empty for a block
+    /// without the category.
+    SchemeNames scheme_names() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

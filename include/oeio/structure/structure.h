@@ -210,6 +210,19 @@ struct Crystal {
     std::vector<Ncs> ncs;
 };
 
+/// One `_pdbx_poly_seq_scheme` row of an OEChem MMCIF block (spec 10.5).
+struct SchemeName {
+    std::string mon_id;      ///< the sequence entry at the row's label position
+    std::string pdb_mon_id;  ///< the residue's name when the block was written
+};
+
+inline bool operator==(const SchemeName& a, const SchemeName& b) {
+    return a.mon_id == b.mon_id && a.pdb_mon_id == b.pdb_mon_id;
+}
+
+/// (asym_id, seq_id) -> the scheme row at that label position.
+using SchemeNames = std::map<std::pair<std::string, int>, SchemeName>;
+
 struct Metadata {
     std::string id_code;         ///< 4-character PDB id, or empty
     std::string entry_id;        ///< _entry.id as given
@@ -272,6 +285,13 @@ struct Metadata {
     /// molecule only while this is unset. The mmCIF writer stores it only
     /// where that derivation would give another title.
     std::optional<std::string> molecule_title;
+    /// Set by from_oemol from the MMCIF block's `_pdbx_poly_seq_scheme`
+    /// (ParsedMetadata::scheme_names): the residue names the block and the
+    /// SEQRES pairs were written with, by label position. SEQRES rendering
+    /// uses them for residues without label_comp_id, so a residue renamed in
+    /// the OEMol does not change the SEQRES the block renders (spec 10.5).
+    /// No reader sets it and no writer stores it; structures_equal ignores it.
+    SchemeNames scheme_names;
 };
 
 /// \name Raw values

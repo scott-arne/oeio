@@ -4008,6 +4008,33 @@ TEST(Roundtrip, SchrodingerSeqresRemovalIsAnEdit) {
     EXPECT_EQ(text.find("_entity_poly_seq"), std::string::npos) << text;
 }
 
+/// from_oemol keeps the block's scheme names: the residue names the SEQRES
+/// pairs were written with, by label position (spec 10.5).
+TEST(Roundtrip, FromOemolRecordsSchemeNames) {
+    const Structure s = MmcifDocument(
+        oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")), "s").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const SchemeNames names = from_oemol(mol).meta.scheme_names;
+    ASSERT_EQ(names.count({"A", 1}), 1u);
+    EXPECT_EQ(names.at({"A", 1}), (SchemeName{"ALA1", "ALA"}));
+    ASSERT_EQ(names.count({"B", 3}), 1u);
+    EXPECT_EQ(names.at({"B", 3}), (SchemeName{"SER1", "SER"}));
+}
+
+/// Pass 2 resets the metadata, but the scheme names survive it, so SEQRES
+/// read there still renders under them (spec 10.5).
+TEST(Roundtrip, PairsPassKeepsSchemeNames) {
+    const Structure s = MmcifDocument(
+        oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")), "s").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const SchemeNames names = from_oemol(mol).meta.scheme_names;
+    ASSERT_EQ(names.count({"A", 1}), 1u);
+    EXPECT_EQ(names.at({"A", 1}), (SchemeName{"ALA1", "ALA"}));
+}
+
 /// The same with pass 2 forced: the chain R that two entities share keeps
 /// both sequences (spec 10.4).
 TEST(Roundtrip, SchrodingerPass2KeepsSharedChainSequences) {

@@ -349,6 +349,8 @@ bool eq(const std::string& path, const Metadata& a, const Metadata& b, std::stri
     OEIO_CMP(resolution_not_applicable) OEIO_CMP(model_numbers_explicit) OEIO_CMP(pdb_text_upper)
     OEIO_CMP(headerless) OEIO_CMP(pdb_title_without_molecule) OEIO_CMP(het_absent) OEIO_CMP(header_verbatim)
     OEIO_CMP(water_formul_absent) OEIO_CMP(labels_derived) OEIO_CMP(molecule_title)
+    // scheme_names is not compared: no serialization carries it, so a
+    // Structure would differ from its own round trip (spec 10.5).
     return true;
 }
 
