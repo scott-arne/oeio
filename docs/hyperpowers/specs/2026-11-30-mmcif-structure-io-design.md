@@ -235,8 +235,9 @@
   in the fifth backlog round (section 10.5). Before residues carry
   `label_comp_id`, `author_names` takes a residue's author name from the
   `_pdbx_poly_seq_scheme` row the block holds for its label position
-  (`pdb_mon_id`, written by `to_oemol` together with the SEQRES pairs),
-  not from the residue's current name, for ids of any length; it falls back
+  (`pdb_mon_id`, written by `to_oemol` together with the SEQRES pairs)
+  when that row's `mon_id` is the residue's sequence entry, not from the
+  residue's current name, for ids of any length; it falls back
   to the residue inference of section 10.4 where the block has no such
   row. A residue renamed in the OEMol then no longer changes the rendered
   SEQRES, while an edited SEQRES pair still differs from it. Rejected: a new
@@ -1547,27 +1548,37 @@ known limit of section 10.4. Terms are those of sections 10.3 and 10.4.
   `pdb_mon_id` (that residue's name when the block and the SEQRES pairs were
   written, ALA). Blocks written by 0.7.2 and 0.7.3 carry it too.
 - **Recorded author names.** `from_oemol` reads, in pass 1, the block's
-  scheme rows into a table keyed by (`asym_id`, `seq_id`) giving
-  `pdb_mon_id`; rows with an empty or null `pdb_mon_id`, a non-numeric
-  `seq_id`, or a key already seen are skipped. A `ParsedMetadata` accessor
-  returns the table, as `entity_atom_chains()` does for its category. The
-  table is kept on a new `Metadata` field that only `from_oemol` fills: no
-  reader sets it and no writer stores it, so files read from mmCIF or PDB,
-  and the blocks and files written, are as now. `clear_mapped_families`
-  leaves it in place, so pass 2 sees it.
+  scheme rows into a table keyed by (`asym_id`, `seq_id`) giving the row's
+  `mon_id` and `pdb_mon_id`; rows with an empty `asym_id`, a non-numeric or
+  non-positive `seq_id`, an empty or null `mon_id` or `pdb_mon_id`, or a key
+  already seen are skipped. A `ParsedMetadata` accessor returns the table,
+  as `entity_atom_chains()` does for its category. The table is kept on a
+  new `Metadata` field that only `from_oemol` fills: no reader sets it and
+  no writer stores it, so files read from mmCIF or PDB, and the blocks and
+  files written, are as now. `clear_mapped_families` resets `Metadata`, so
+  it carries the table over explicitly, as it does `entry_id`, and pass 2
+  sees it. `structures_equal` does not compare it (a comment there says
+  why): no serialization carries it, so comparing it would make a Structure
+  differ from its own round trip.
 - **`author_names` with recorded names.** A residue with `label_comp_id`
   maps as now. For a residue without one, with an entity id and a label
   sequence number within its entity's sequence, the author name is the
-  recorded name at its (`label_asym_id`, `label_seq_id`) when the table has
-  one, for sequence entries of any length; the entry maps to it when the two
-  differ. Without a recorded name, the section 10.4 inference applies
-  (entries longer than three characters, the residue's own name). The
-  residues are visited in model order, first match per id as now, so the
-  map equals the one the writer used for the pairs. `render_seqres`,
-  `split_shared_chain` and `assign_sequences` reach the table through the
-  Structure they already read. Assumption: residues of a molecule written by
-  `to_oemol` carry `label_asym_id` and `label_seq_id` at the pass-2
-  decision, validate via the first behaviour test below.
+  recorded `pdb_mon_id` at its (`label_asym_id`, `label_seq_id`) when the
+  table has a row there whose `mon_id` equals the residue's sequence entry,
+  for entries of any length; the entry maps to it when the two differ. A
+  row whose `mon_id` names another entry (a stale or foreign scheme) is not
+  used. Without a usable row, the section 10.4 inference applies (entries
+  longer than three characters, the residue's own name). The residues are
+  visited in model order, first match per id as now, so the map equals the
+  one the writer used for the pairs. `author_names` gains the table as a
+  parameter (empty when there is none); its callers take it from the
+  Structure: `write_seq` hands `s.meta`'s table to `render_seqres`, and
+  `read_seq` hands it to `assign_sequences` and `split_shared_chain` (the
+  decode callback) and to `render_seqres` (the render callback `map_or_pass`
+  uses to check that the parsed SEQRES reproduces its records).
+  Assumption: residues of a molecule written by `to_oemol` carry
+  `label_asym_id` and `label_seq_id` at the pass-2 decision, validate via
+  the first behaviour test below.
 - **Behaviour** (Schrodinger fixture unless stated):
   - the residue at the `ALA1` position renamed to VAL, pairs untouched: no
     pass 2; `_entity_poly_seq` keeps the fixture's rows (`ALA1` and `SER1`
@@ -1583,11 +1594,15 @@ known limit of section 10.4. Terms are those of sections 10.3 and 10.4.
   - a three-character label variant (label `HIS`, author HIE), unedited, on
     a chain shared by two entities: no pass 2, both sequences kept;
   - a residue renamed at an ordinary position: as now, sequence kept;
-  - a block without `_pdbx_poly_seq_scheme`: as 0.7.3.
+  - a block without `_pdbx_poly_seq_scheme`: as 0.7.3;
+  - a scheme row whose `mon_id` differs from the sequence entry at its
+    position, with the residue there renamed: the row is not used, so the
+    molecule behaves as 0.7.3 (the fallback takes the residue's name).
 - **Tests (gtest).** One per behaviour case above, through `to_oemol` and
   `from_oemol` with the block edited where a case needs it (scheme rows
   removed, a three-character variant fixture built in the test), and a
-  `ParsedMetadata` test for the table (skipped rows included). The
+  `ParsedMetadata` test for the table (skipped rows included), and a test
+  that pass 2 keeps the table (`clear_mapped_families`). The
   existing round-trip tests keep their results.
 - **Docs.** Section 10.4's two known limits point here; `CHANGELOG.md`
   gains a Fixed entry under `[Unreleased]`; the `BACKLOG.md` entry is
