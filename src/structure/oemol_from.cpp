@@ -461,7 +461,7 @@ std::vector<std::string> logical_family(const std::vector<PdbRecord>& records, c
 /// edited family and keeps what pass 2 gave it; the caller ensures this
 /// family gave it no tokens, so the family renders no block for it.
 void restore_family(Structure& s, const Structure& block, bool is_compnd, const EntityChains& listed,
-                    const EntityChains& recorded) {
+                    const EntityChains& recorded, std::set<std::string>& ruled) {
     for (Entity& e : s.entities) {
         const auto it = std::find_if(block.entities.begin(), block.entities.end(),
                                      [&e](const Entity& b) { return b.id == e.id; });
@@ -489,12 +489,14 @@ void restore_family(Structure& s, const Structure& block, bool is_compnd, const 
         };
         const bool agrees = std::all_of(e.strand_ids.begin(), e.strand_ids.end(), named) &&
                             (e.sequence.empty() || e.strand_ids.size() == b.strand_ids.size());
-        // A tokenless unsequenced entity the block recorded takes the rule
-        // instead, from the block's own list (spec 10.3).
+        // A tokenless entity the block recorded takes the rule instead, from
+        // the block's own list (spec 10.3), when it is still unsequenced after
+        // pass 2: a SEQRES the caller added names its strands.
         const auto row = recorded.find(e.id);
         const auto list = listed.find(e.id);
-        if (b.compnd.empty() && b.sequence.empty() && row != recorded.end() && list != listed.end()) {
+        if (b.compnd.empty() && e.sequence.empty() && row != recorded.end() && list != listed.end()) {
             e.strand_ids = strands_after_move(list->second, row->second, atom_chains(s, e.id));
+            ruled.insert(e.id);
         } else if (!b.compnd.empty() || agrees) {
             e.strand_ids = b.strand_ids;
         }
@@ -895,12 +897,18 @@ bool any_labelled(const Built& b) {
     });
 }
 
-/// True when no residue lacks label ids. A molecule with no residues has none
-/// that lack them, so it counts as fully labelled.
-bool all_labelled(const Built& b) {
-    return std::all_of(b.labelled.begin(), b.labelled.end(), [](const std::vector<bool>& c) {
-        return std::find(c.begin(), c.end(), false) == c.end();
-    });
+/// True when no polymer residue lacks label ids. The strand rule and the
+/// pass-2 seed need to know which polymer entity each polymer residue belongs
+/// to; an unlabelled ligand or water never reaches the chains they read
+/// (spec 10.4). classify decides each residue's kind before entity ids exist.
+/// Vacuously true with no polymer residues.
+bool polymer_labelled(const Built& b) {
+    for (std::size_t ci = 0; ci < b.kind.size(); ++ci) {
+        for (std::size_t ri = 0; ri < b.kind[ci].size(); ++ri) {
+            if (b.kind[ci][ri] == Kind::POLYMER && !b.labelled[ci][ri]) return false;
+        }
+    }
+    return true;
 }
 
 // --- components -------------------------------------------------------------------------------
@@ -1165,18 +1173,23 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
     const bool unlabelled = !any_labelled(built);
     EntityChains listed;
     EntityChains recorded;
-    // The rule counts an entity's atom chains, which needs every residue's
-    // entity membership: a molecule with any residue lacking label ids keeps
-    // the earlier behaviour, as a block without the category does. The pass-2
-    // seed below needs the same membership to tell atomless chains apart.
-    const bool fully_labelled = all_labelled(built);
+    // Entities whose strand ids the rule decided, in pass 1 or restore_family.
+    std::set<std::string> ruled;
+    // The rule counts an entity's atom chains, which needs every polymer
+    // residue's entity membership: a molecule with any polymer residue lacking
+    // label ids keeps the earlier behaviour, as a block without the category
+    // does. The pass-2 seed below needs the same membership to tell atomless
+    // chains apart.
+    const bool fully_labelled = polymer_labelled(built);
     if (parsed && fully_labelled) recorded = parsed->entity_atom_chains();
     for (Entity& e : s.entities) {
         if (!is_polymer_entity(e) || !e.compnd.empty()) continue;
         listed[e.id] = e.strand_ids;
         const auto row = recorded.find(e.id);
-        if (e.sequence.empty() && row != recorded.end())
+        if (e.sequence.empty() && row != recorded.end()) {
             e.strand_ids = strands_after_move(e.strand_ids, row->second, atom_chains(s, e.id));
+            ruled.insert(e.id);
+        }
     }
     std::map<std::string, std::string> components;
     if (parsed) components = parsed->nonpoly_components();
@@ -1234,6 +1247,8 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
         // chain would look atomless.
         std::set<std::string> sequenced;
         std::set<std::string> occupied;
+        // The seed replaces the strand ids pass 1 ruled.
+        ruled.clear();
         if (fully_labelled) {
             sequenced = seqres_chains(pairs);
             occupied = polymer_atom_chains(s);
@@ -1265,19 +1280,17 @@ Structure from_oemol(const OEChem::OEMolBase& mol) {
                                     [&e](const Entity& b) { return b.id == e.id; });
             });
         };
-        if (keep_compnd && restorable(true)) restore_family(s, block, true, listed, recorded);
-        if (keep_source && restorable(false)) restore_family(s, block, false, listed, recorded);
+        if (keep_compnd && restorable(true)) restore_family(s, block, true, listed, recorded, ruled);
+        if (keep_source && restorable(false)) restore_family(s, block, false, listed, recorded, ruled);
     }
 
     if (stale) drop_derived_entity_records(s);
     // assign_label_ids adds every polymer chain with atoms to its entity's
-    // strand ids; a recorded entity's list was decided by strands_after_move
-    // (in pass 1 or restore_family) and must not regain a chain the rule
-    // left out.
+    // strand ids; the snapshot covers exactly the entities the rule ran for
+    // (pass 1 or restore_family), which must not regain a chain it left out.
     EntityChains decided;
     for (const Entity& e : s.entities) {
-        if (is_polymer_entity(e) && e.compnd.empty() && e.sequence.empty() && recorded.count(e.id) != 0)
-            decided[e.id] = e.strand_ids;
+        if (ruled.count(e.id) != 0) decided[e.id] = e.strand_ids;
     }
     // Rederived label ids are final: deriving them again from the block's
     // entities could differ (a described derived entity reserves its id).

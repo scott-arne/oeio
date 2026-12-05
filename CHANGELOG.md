@@ -16,17 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OEMol's MMCIF block now records which chains held the atoms when it was
   written, and the strand list is rebuilt from it: C. Blocks written by
   0.7.2 and earlier keep the previous behaviour. This applies to molecules
-  whose residues all carry label ids; molecules with a residue lacking them
-  (PDB-origin records, or merged-in atoms without an entity id) keep the
-  earlier behaviour.
+  whose polymer residues all carry label ids; molecules with a polymer
+  residue lacking them (for example PDB-origin records) keep the earlier
+  behaviour.
 - **Sequences on chains without atoms survive an edit.** When another PDB
   pair of an OEMol was edited, a polymer entity with no COMPND tokens whose
   SEQRES chain held no atoms lost its sequence: a new entity took the chain,
   or, next to another polymer, every entity's sequence was dropped. The
   sequence now stays with the entity that listed the chain. This applies to
-  molecules whose residues all carry label ids; molecules with a residue
-  lacking them (PDB-origin records, or merged-in atoms without an entity id)
-  keep the earlier behaviour.
+  molecules whose polymer residues all carry label ids; molecules with a
+  polymer residue lacking label ids (for example PDB-origin records) keep the
+  earlier behaviour.
 - **Schrodinger files keep their sequences through an OEMol.** Reading a
   Schrodinger mmCIF, whose sequences use component variants such as ALA1,
   and writing it back through an OEMol lost `_entity_poly_seq` and wrote

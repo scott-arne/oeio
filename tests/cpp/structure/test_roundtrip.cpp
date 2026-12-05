@@ -4117,4 +4117,93 @@ TEST(Roundtrip, EditedSharedSeqresPassesThrough) {
     EXPECT_NE(text.find("GLY THR ALA"), std::string::npos) << text;
 }
 
+/// Adds a HETATM ligand atom without label ids (no EntityID, no SubChainID),
+/// as a docking program would.
+void add_unlabelled_ligand(OEChem::OEGraphMol& mol) {
+    OEChem::OEAtomBase* atom = mol.NewAtom(8);
+    const float xyz[3] = {9.0f, 9.0f, 9.0f};
+    mol.SetCoords(atom, xyz);
+    OEChem::OEResidue r;
+    r.SetName("LIG");
+    r.SetChainID('L');
+    r.SetResidueNumber(1);
+    r.SetHetAtom(true);
+    OEChem::OEAtomSetResidue(atom, r);
+}
+
+/// An unlabelled ligand does not hide which polymer entity a residue belongs
+/// to, so the moved-entity rule still applies (spec 10.4).
+TEST(Roundtrip, MovedEntityRuleIgnoresAnUnlabelledLigand) {
+    const Structure s = MmcifDocument(passthrough_compnd_unsequenced("A,C"), "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
+        if (std::string(r.GetName()) != "GLY") continue;
+        r.SetChainID('C');
+        OEChem::OEAtomSetResidue(atom, r);
+    }
+    add_unlabelled_ligand(mol);
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (Strands{"C"})) << text;
+}
+
+/// The same holds for the pass-2 seed: an atomless entity keeps its sequence.
+TEST(Roundtrip, SeqresSeedIgnoresAnUnlabelledLigand) {
+    const std::string cif = std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'TEST PROTEIN'
+2 water WATER
+_entity_poly.entity_id 1
+_entity_poly.type 'polypeptide(L)'
+_entity_poly.pdbx_strand_id A
+_entity_poly_seq.entity_id 1
+_entity_poly_seq.num 1
+_entity_poly_seq.mon_id GLY
+)") + PASSTHROUGH_COMPND +
+                            atom_site_with("HETATM 1 O O  . HOH B 2 . ? 5.000 0.000 0.000 0.50 20.00 ? 101 HOH A O 1\n");
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    add_unlabelled_ligand(mol);
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].sequence, (std::vector<std::string>{"GLY"})) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (Strands{"A"})) << text;
+}
+
+/// A SEQRES the caller adds names the entity's strand: an entity listed on A
+/// with its atoms on unlisted chain B, given a SEQRES for B, is written on B
+/// with that SEQRES (spec 10.4).
+TEST(Roundtrip, AddedSeqresNamesTheStrandOfARecordedEntity) {
+    std::string cif = passthrough_compnd_unsequenced("A");
+    // Atoms on author chain B, as in TokenlessUnsequencedUnlistedAtomChainKeepsTheListedChains.
+    for (const char* row : {"? 5 GLY A N ", "? 5 GLY A CA"}) {
+        const std::string from = row;
+        std::string to = from;
+        to[8] = 'B';
+        const std::size_t at = cif.find(from);
+        ASSERT_NE(at, std::string::npos);
+        cif.replace(at, from.size(), to);
+    }
+    const Structure s = MmcifDocument(cif, "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    OEChem::OEAddPDBData(mol, "SEQRES", "   1 B    1  GLY");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    ASSERT_FALSE(back.entities.empty()) << text;
+    EXPECT_EQ(back.entities[0].strand_ids, (Strands{"B"})) << text;
+    EXPECT_EQ(back.entities[0].sequence, (std::vector<std::string>{"GLY"})) << text;
+    EXPECT_EQ(record_lines(back, "SEQRES"), (std::vector<std::string>{"SEQRES   1 B    1  GLY"})) << text;
+}
+
 }  // namespace
