@@ -71,13 +71,14 @@ In `tests/cpp/structure/test_mmcif_read_meta.cpp`, after `TEST(MmcifMeta, Entity
 
 ```cpp
 /// Rows the accessor skips: a null pdb_mon_id, a non-numeric or non-positive
-/// seq_id, a null asym_id, and a repeated key (the first row wins).
+/// seq_id, a null asym_id, a null or empty mon_id, and a repeated key (the
+/// first row wins).
 TEST(MmcifMeta, SchemeNamesByPosition) {
     const std::string text =
         "data_t\nloop_\n_pdbx_poly_seq_scheme.asym_id\n_pdbx_poly_seq_scheme.seq_id\n"
         "_pdbx_poly_seq_scheme.mon_id\n_pdbx_poly_seq_scheme.pdb_mon_id\n"
         "A 1 ALA1 ALA\nA 2 GLY GLY\nA 3 SER1 ?\nA x CYS CYS\nA 0 CYS CYS\n. 4 CYS CYS\n"
-        "A 1 ALA1 VAL\nB 1 HIS HIE\n";
+        "A 5 ? CYS\nA 6 '' CYS\nA 1 ALA1 VAL\nB 1 HIS HIE\n";
     EXPECT_EQ(ParsedMetadata(text).scheme_names(),
               (SchemeNames{{{"A", 1}, SchemeName{"ALA1", "ALA"}},
                            {{"A", 2}, SchemeName{"GLY", "GLY"}},
