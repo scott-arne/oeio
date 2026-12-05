@@ -40,6 +40,11 @@
 - Round-trip test shape: `tests/cpp/structure/test_roundtrip.cpp:3953-3965` (`SchrodingerUneditedKeepsItsSequences`: fixture, `to_oemol`, `write_blocks({record_of(mol)})`, `poly_seq_rows`), 3970-3986 (renaming residues in an OEMol), 3990-4009 (rewriting PDB pairs), 668-673 (`written_after_pairs_pass`), and the fixture `variant_entity_sharing_chain_a_listed_first()` (built from a CIF literal, `PASSTHROUGH_COMPND` and `atom_site_with`).
 - Error handling: none new. Every new path is a lookup that falls back to existing behaviour; no exceptions are added.
 
+
+## Corrections
+
+Correction (2026-12-05), decision 28 (SEQRES author names come from the block's scheme, by position): the final whole-branch review showed the scheme's `pdb_mon_id` is not the name the SEQRES pairs used (after one OEMol hop `label_comp_id` is written as the author name, so a three-character variant's pairs say HIS where the scheme says HIE; a source scheme may hold label names such as `ALA1`), and both cases lost sequences 0.7.3 kept. The user chose to replace it with decision 29 (The OEChem block records the SEQRES names its pairs used): `to_oemol` writes `_oeio_seqres_names` and `from_oemol` renders with exactly those names; spec section 10.5 is rewritten accordingly. Tasks 1 and 2 stand as executed; the final-review fix wave replaces the scheme table with the recorded names.
+
 ---
 
 ### Task 1: Record the block's scheme names
