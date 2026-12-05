@@ -1,5 +1,0 @@
-# 2026-12-04: Renaming a residue at a label-variant position loses the shared chain's sequences
-
-The `author_names` fallback in `src/structure/pdb_records_seq.cpp` maps a label variant longer than three characters (a Schrodinger `ALA1`) to the name of the first residue found at that label position. When a caller renames that residue in the OEMol (say `ALA` to `VAL`), the block's SEQRES renders differently, pass 2 runs, and `split_shared_chain` rejects the shared chain because its expected names now contain `VAL`: every `_entity_poly_seq` on that chain is lost and the SEQRES is written as a passthrough record. 0.7.2 lost these sequences on every path, so this is not a regression, but it is inconsistent with a rename at a non-variant position, which keeps the sequence. The mapping could prefer the residue whose name matches the SEQRES pair; it needs its own tests.
-
-Source: [docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md](docs/hyperpowers/specs/2026-11-30-mmcif-structure-io-design.md), docs/hyperpowers/plans/2026-12-05-mmcif-backlog-round-4.md (final review)

@@ -4035,6 +4035,177 @@ TEST(Roundtrip, PairsPassKeepsSchemeNames) {
     EXPECT_EQ(names.at({"A", 1}), (SchemeName{"ALA1", "ALA"}));
 }
 
+/// The Schrodinger fixture as read, and the same through to_oemol.
+Structure schrodinger_structure() {
+    return MmcifDocument(oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif")),
+                         "s").read_block(0);
+}
+
+/// Renames every residue of \p mol called \p from to \p to.
+void rename_residues(OEChem::OEMolBase& mol, const std::string& from, const std::string& to) {
+    for (OESystem::OEIter<OEChem::OEAtomBase> atom = mol.GetAtoms(); atom; ++atom) {
+        OEChem::OEResidue r = OEChem::OEAtomGetResidue(atom);
+        if (std::string(r.GetName()) != from) continue;
+        r.SetName(to);
+        OEChem::OEAtomSetResidue(atom, r);
+    }
+}
+
+/// Replaces \p from with \p to in every SEQRES pair of \p mol.
+void edit_seqres(OEChem::OEMolBase& mol, const std::string& from, const std::string& to) {
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        std::string value = p->GetValue();
+        if (std::string(p->GetTag()) == "SEQRES") {
+            for (std::size_t at = value.find(from); at != std::string::npos; at = value.find(from, at + to.size()))
+                value.replace(at, from.size(), to);
+        }
+        pairs.emplace_back(p->GetTag(), value);
+    }
+    OEChem::OEClearPDBData(mol);
+    for (const auto& [tag, value] : pairs) OEChem::OEAddPDBData(mol, tag, value);
+}
+
+/// \p block without its `_pdbx_poly_seq_scheme` loop (it ends at the next
+/// `#` line the writer prints after every table).
+std::string without_scheme(std::string block) {
+    const std::size_t start = block.find("loop_\n_pdbx_poly_seq_scheme.");
+    if (start == std::string::npos) return block;
+    const std::size_t end = block.find("\n#\n", start);
+    block.erase(start, end == std::string::npos ? std::string::npos : end + 3 - start);
+    return block;
+}
+
+/// The backlog case: the residue at the ALA1 position renamed in the OEMol
+/// (ALA to VAL), pairs untouched. The block's scheme still names ALA there,
+/// so the block renders the pairs' SEQRES, pass 2 does not run, and the
+/// sequences come back as read (spec 10.5).
+TEST(Roundtrip, SchrodingerRenamedVariantResidueKeepsSequences) {
+    const std::string source = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    OEChem::OEGraphMol mol;
+    to_oemol(schrodinger_structure(), 0, mol);
+    rename_residues(mol, "ALA", "VAL");
+    const std::string text = write_blocks({record_of(mol)});
+    EXPECT_EQ(poly_seq_rows(text), poly_seq_rows(source)) << text;
+    EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// The same rename with pass 2 forced: chain R splits and both entities keep
+/// their sequences.
+TEST(Roundtrip, SchrodingerRenamedVariantResidueKeepsSequencesInPass2) {
+    const Structure s = schrodinger_structure();
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    rename_residues(mol, "ALA", "VAL");
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), sequences_of(s)) << text;
+}
+
+/// A SEQRES pair edited at a variant position is still an edit: the shared
+/// chain cannot be split, so it passes through as text.
+TEST(Roundtrip, SchrodingerEditedVariantSeqresIsAnEdit) {
+    OEChem::OEGraphMol mol;
+    to_oemol(schrodinger_structure(), 0, mol);
+    edit_seqres(mol, "ALA", "VAL");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_TRUE(sequences_of(back).empty()) << text;
+    EXPECT_NE(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// The residue and its SEQRES pair renamed alike read as a pair edit (0.7.3
+/// kept the block's sequence and dropped the edited SEQRES; spec 10.5 makes
+/// this change on purpose).
+TEST(Roundtrip, SchrodingerResidueAndSeqresRenamedAlikeIsAnEdit) {
+    OEChem::OEGraphMol mol;
+    to_oemol(schrodinger_structure(), 0, mol);
+    rename_residues(mol, "ALA", "VAL");
+    edit_seqres(mol, "ALA", "VAL");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_TRUE(sequences_of(back).empty()) << text;
+    EXPECT_NE(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// A block without the scheme keeps the section 10.4 inference, so the
+/// rename loses the shared chain's sequences, as in 0.7.3.
+TEST(Roundtrip, BlockWithoutSchemeKeepsTheResidueInference) {
+    OEChem::OEGraphMol mol;
+    to_oemol(schrodinger_structure(), 0, mol);
+    const std::string block = without_scheme(OEChem::OEGetMMCIFData(mol));
+    ASSERT_EQ(block.find("_pdbx_poly_seq_scheme"), std::string::npos) << block;
+    OEChem::OESetMMCIFData(mol, block);
+    rename_residues(mol, "ALA", "VAL");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_TRUE(sequences_of(back).empty()) << text;
+    EXPECT_NE(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// A scheme row whose mon_id is not the sequence entry at its position
+/// (a stale or foreign scheme) is not used: with the residue renamed, the
+/// molecule behaves as 0.7.3.
+TEST(Roundtrip, MismatchedSchemeRowIsNotUsed) {
+    OEChem::OEGraphMol mol;
+    to_oemol(schrodinger_structure(), 0, mol);
+    std::string block = OEChem::OEGetMMCIFData(mol);
+    const std::size_t at = block.find("A 1 1 ALA1 ");
+    ASSERT_NE(at, std::string::npos) << block;
+    block.replace(at, 11, "A 1 1 ALA2 ");
+    OEChem::OESetMMCIFData(mol, block);
+    rename_residues(mol, "ALA", "VAL");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_TRUE(sequences_of(back).empty()) << text;
+    EXPECT_NE(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// Entity 1 (sequence HIS, its residue named HIE, Amber style) and entity 2
+/// (GLY) share author chain A, so one SEQRES block holds both.
+std::string three_character_variant_sharing_chain_a() {
+    return std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'FIRST'
+2 polymer 'SECOND'
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A
+2 'polypeptide(L)' A
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 HIS
+2 1 GLY
+)") + PASSTHROUGH_COMPND +
+           atom_site_with("ATOM   1 N N  . HIS A 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 1 HIE A N  1\n"
+                          "ATOM   2 C CA . HIS A 1 1 ? 1.458 0.000 0.000 1.00 10.00 ? 1 HIE A CA 1\n"
+                          "ATOM   3 N N  . GLY B 2 1 ? 5.000 0.000 0.000 1.00 10.00 ? 2 GLY A N  1\n"
+                          "ATOM   4 C CA . GLY B 2 1 ? 6.458 0.000 0.000 1.00 10.00 ? 2 GLY A CA 1\n");
+}
+
+/// A three-character label variant (HIS labelled, HIE author) on a shared
+/// chain, unedited: the scheme maps it, pass 2 does not run, and both
+/// sequences are kept (section 10.4's known limit, lifted in 10.5).
+TEST(Roundtrip, ThreeCharacterVariantOnSharedChainKeepsSequences) {
+    const Structure s = MmcifDocument(three_character_variant_sharing_chain_a(), "t").read_block(0);
+    const std::map<std::string, std::vector<std::string>> before = sequences_of(s);
+    ASSERT_EQ(before, (std::map<std::string, std::vector<std::string>>{{"1", {"HIS"}}, {"2", {"GLY"}}}));
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), before) << text;
+    EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
 /// The same with pass 2 forced: the chain R that two entities share keeps
 /// both sequences (spec 10.4).
 TEST(Roundtrip, SchrodingerPass2KeepsSharedChainSequences) {

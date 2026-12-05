@@ -270,12 +270,16 @@ std::vector<ChainSequence> seqres_chain_order(const std::vector<Entity>& entitie
 /// (Schrodinger's "ALA1") maps to the author name its residues in models[0]
 /// carry; any other id is written as is. from_oemol renders the block's
 /// records to decide whether pass 2 runs before residues carry
-/// label_comp_id, so a residue without one maps the entry of its entity's
-/// sequence at its label position instead; only entries longer than three
-/// characters, which SEQRES cannot hold, are mapped that way, so a residue
-/// renamed after reading still reads as an edit (spec 10.4).
+/// label_comp_id, so a residue without one takes the name \p recorded (the
+/// block's `_pdbx_poly_seq_scheme`) gives its label position, when that row
+/// names the same sequence entry: those are the names the SEQRES pairs were
+/// written with, which a residue renamed in the OEMol does not change (spec
+/// 10.5). Without such a row, an entry longer than three characters, which
+/// SEQRES cannot hold, maps to the residue's own name, so a residue renamed
+/// after reading still reads as an edit (spec 10.4).
 std::map<std::string, std::string> author_names(const std::vector<Model>& models,
-                                                const std::vector<Entity>& entities) {
+                                                const std::vector<Entity>& entities,
+                                                const SchemeNames& recorded) {
     std::map<std::string, std::string> names;
     if (models.empty()) return names;
     std::map<std::string, const Entity*> by_id;
@@ -293,6 +297,11 @@ std::map<std::string, std::string> author_names(const std::vector<Model>& models
             const int n = *r.label_seq_id;
             if (n < 1 || n > static_cast<int>(sequence.size())) continue;
             const std::string& id = sequence[static_cast<std::size_t>(n - 1)];
+            const auto row = recorded.find({r.label_asym_id, n});
+            if (row != recorded.end() && row->second.mon_id == id) {
+                if (row->second.pdb_mon_id != id) names.emplace(id, row->second.pdb_mon_id);
+                continue;
+            }
             if (id.size() > 3 && id != r.name) names.emplace(id, r.name);
         }
     }
@@ -363,7 +372,8 @@ std::vector<std::string> mapped_names(const std::vector<std::string>& ids,
 /// included. Anything else is an edit nothing can split without guessing.
 bool split_shared_chain(const SeqresBlock& b, const std::vector<std::size_t>& owners,
                         const std::vector<Model>& models, const SequenceHints& hints,
-                        std::vector<Entity>& entities, std::vector<bool>& assigned) {
+                        const SchemeNames& recorded, std::vector<Entity>& entities,
+                        std::vector<bool>& assigned) {
     std::vector<Entity> hinted = entities;
     for (const std::size_t i : owners) {
         if (i >= assigned.size()) return false;
@@ -371,7 +381,7 @@ bool split_shared_chain(const SeqresBlock& b, const std::vector<std::size_t>& ow
         if (h == hints.end() || h->second.empty()) return false;
         hinted[i].sequence = h->second;
     }
-    const std::map<std::string, std::string> names = author_names(models, hinted);
+    const std::map<std::string, std::string> names = author_names(models, hinted, recorded);
     // An owner an earlier single-owner chain already gave a sequence (its
     // author names) must name the same residues as its hint, whichever chain
     // SEQRES listed first.
@@ -402,7 +412,8 @@ bool split_shared_chain(const SeqresBlock& b, const std::vector<std::size_t>& ow
 /// entity lists any chain, identical sequences share a new entity. Returns
 /// false for anything that would make the writer emit different SEQRES.
 bool assign_sequences(const std::vector<SeqresBlock>& blocks, const std::vector<Model>& models,
-                      std::vector<Entity>& entities, const SequenceHints& hints) {
+                      std::vector<Entity>& entities, const SequenceHints& hints,
+                      const SchemeNames& recorded) {
     const std::size_t existing = entities.size();
     const bool chains_assigned = std::any_of(entities.begin(), entities.end(),
         [](const Entity& e) { return !e.strand_ids.empty(); });
@@ -415,7 +426,7 @@ bool assign_sequences(const std::vector<SeqresBlock>& blocks, const std::vector<
         }
         if (owners.size() > 1) {
             // A chain several entities list: only an unedited SEQRES can be split.
-            if (!split_shared_chain(b, owners, models, hints, entities, assigned)) return false;
+            if (!split_shared_chain(b, owners, models, hints, recorded, entities, assigned)) return false;
             continue;
         }
         const std::size_t owner = owners.empty() ? entities.size() : owners.front();
@@ -423,7 +434,7 @@ bool assign_sequences(const std::vector<SeqresBlock>& blocks, const std::vector<
             if (assigned[owner] && entities[owner].sequence != b.names) {
                 // The owner's sequence came from a shared chain with its
                 // variant ids; this chain must name the same residues.
-                if (mapped_names(entities[owner].sequence, author_names(models, entities)) != b.names)
+                if (mapped_names(entities[owner].sequence, author_names(models, entities, recorded)) != b.names)
                     return false;
             } else {
                 entities[owner].sequence = b.names;
@@ -470,8 +481,8 @@ bool assign_sequences(const std::vector<SeqresBlock>& blocks, const std::vector<
 /// three characters from mmCIF) gets no block: cutting them would write
 /// another sequence, and the mmCIF categories keep it.
 void render_seqres(const std::vector<Entity>& entities, const std::vector<Model>& models,
-                   std::vector<PdbRecord>& out) {
-    const std::map<std::string, std::string> names = author_names(models, entities);
+                   const SchemeNames& recorded, std::vector<PdbRecord>& out) {
+    const std::map<std::string, std::string> names = author_names(models, entities, recorded);
     for (const ChainSequence& c : seqres_chain_order(entities, models)) {
         std::vector<std::string> sequence;
         for (const Entity* e : c.entities) {
@@ -492,7 +503,7 @@ void write_seq(const Structure& s, std::vector<PdbRecord>& out) {
     std::vector<SeqAdv> seqadvs = s.seqadvs;
     for (SeqAdv& a : seqadvs) a.conflict = pdb_free_text(s.meta, a.conflict);
     render_seqadvs(seqadvs, out);
-    render_seqres(s.entities, s.models, out);
+    render_seqres(s.entities, s.models, s.meta.scheme_names, out);
     std::vector<ModRes> modres = s.modres;
     for (ModRes& m : modres) m.comment = pdb_free_text(s.meta, m.comment);
     render_modres(modres, out);
@@ -526,11 +537,12 @@ void read_seq(const std::vector<PdbRecord>& records, Structure& s, const Sequenc
         const auto decode = [&s, &hints](const std::vector<PdbRecord>& group) {
             std::optional<std::vector<Entity>> entities(s.entities);
             const std::optional<std::vector<SeqresBlock>> blocks = parse_seqres(group);
-            if (!blocks || !assign_sequences(*blocks, s.models, *entities, hints)) entities.reset();
+            if (!blocks || !assign_sequences(*blocks, s.models, *entities, hints, s.meta.scheme_names))
+                entities.reset();
             return entities;
         };
         const auto render = [&s](const std::vector<Entity>& entities, std::vector<PdbRecord>& out) {
-            render_seqres(entities, s.models, out);
+            render_seqres(entities, s.models, s.meta.scheme_names, out);
         };
         map_or_pass(seqres, decode, render, s.entities, s);
     }

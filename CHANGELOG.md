@@ -5,6 +5,22 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Label variants keep their sequences when a residue is renamed in an
+  OEMol.** Renaming a residue at a position whose sequence entry is a label
+  variant (a Schrodinger `ALA1` residue renamed from ALA to VAL) lost every
+  sequence on a chain shared by several entities, and a three-character
+  label variant (an Amber-style HIE whose label id is HIS) lost them on a
+  shared chain even with no edit. SEQRES names now come from the
+  `_pdbx_poly_seq_scheme` rows of the OEMol's MMCIF block, which molecules
+  written by 0.7.3 and earlier carry too, so the sequences come back as
+  read. A SEQRES pair edited in the OEMol still counts as an edit, also when
+  the residue was renamed the same way (previously the edited SEQRES was
+  dropped).
+
 ## [0.7.3] - 2026-12-05
 
 ### Fixed
