@@ -4248,9 +4248,9 @@ std::vector<std::string> oemol_hops(std::string text, int hops) {
     return out;
 }
 
-/// After one hop a three-character variant's written label_comp_id is its
-/// author name (HIE) while the sequence keeps HIS, so the next molecule's
-/// SEQRES pairs say HIS: its block must render them alike, on every hop.
+/// After one hop a three-character variant's written label_comp_id is the
+/// variant (HIS, spec 10.6; HIE before), so the next molecule's SEQRES pairs
+/// say HIS: this guards the sequences on every hop.
 TEST(Roundtrip, ThreeCharacterVariantKeepsSequencesOverThreeHops) {
     for (const std::string& source : {three_character_variant_on_own_chain(),
                                       three_character_variant_sharing_chain_a()}) {
@@ -4381,6 +4381,71 @@ TEST(Roundtrip, LiteralLabelIdSeqresEditIsReadAsBefore) {
     const Structure back = MmcifDocument(text, "w").read_block(0);
     EXPECT_EQ(sequences_of(back), (std::map<std::string, std::vector<std::string>>{{"1", {"HIE", "HIS"}}})) << text;
     EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
+/// The label_comp_id of every residue of models[0] named \p name.
+std::set<std::string> label_ids_of(const Structure& s, const std::string& name) {
+    std::set<std::string> out;
+    for (const Chain& c : s.models[0].chains) {
+        for (const Residue& r : c.residues) {
+            if (r.name == name) out.insert(r.label_comp_id);
+        }
+    }
+    return out;
+}
+
+bool has_component(const Structure& s, const std::string& id) {
+    return std::any_of(s.components.begin(), s.components.end(), [&id](const Component& c) { return c.id == id; });
+}
+
+/// An unedited variant residue gets its label id back after an OEMol hop
+/// (0.7.4 wrote ALA and SER), with a component for it (spec 10.6).
+TEST(Roundtrip, SchrodingerHopRestoresVariantLabelIds) {
+    const std::string source = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    const std::string text = oemol_hops(source, 1).front();
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(label_ids_of(back, "ALA"), (std::set<std::string>{"ALA1"})) << text;
+    EXPECT_EQ(label_ids_of(back, "SER"), (std::set<std::string>{"SER1"})) << text;
+    EXPECT_TRUE(has_component(back, "ALA1")) << text;
+    EXPECT_TRUE(has_component(back, "SER1")) << text;
+    EXPECT_EQ(poly_seq_rows(text), poly_seq_rows(source)) << text;
+}
+
+/// The molecule built from that file carries chain R's SEQRES pair again
+/// (0.7.4 had none from the second hop on).
+TEST(Roundtrip, SchrodingerSecondHopMoleculeCarriesChainRSeqres) {
+    const std::string source = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    const std::string text = oemol_hops(source, 1).front();
+    OEChem::OEGraphMol mol;
+    to_oemol(MmcifDocument(text, "w").read_block(0), 0, mol);
+    bool found = false;
+    for (OESystem::OEIter<OEChem::OEPDBDataPair> p = OEChem::OEGetPDBDataPairs(mol); p; ++p) {
+        if (std::string(p->GetTag()) == "SEQRES" &&
+            std::string(p->GetValue()).find("ALA GLY CYS CYS GLY SER") != std::string::npos)
+            found = true;
+    }
+    EXPECT_TRUE(found) << text;
+}
+
+/// A three-character variant gets its label id back too (0.7.4 wrote HIE;
+/// section 10.5's known limit, lifted in 10.6).
+TEST(Roundtrip, ThreeCharacterVariantHopRestoresTheLabelId) {
+    const std::string text = oemol_hops(three_character_variant_on_own_chain(), 1).front();
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(label_ids_of(back, "HIE"), (std::set<std::string>{"HIS"})) << text;
+}
+
+/// A residue renamed in the OEMol keeps its new name as its label id, and
+/// the sequences are kept (round 5).
+TEST(Roundtrip, RenamedVariantResidueKeepsItsNameAsLabelId) {
+    const std::string source = oeio::structure::read_text_file(oeio::test::fixture_path("schrodinger_style.cif"));
+    OEChem::OEGraphMol mol;
+    to_oemol(schrodinger_structure(), 0, mol);
+    rename_residues(mol, "ALA", "VAL");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(label_ids_of(back, "VAL"), (std::set<std::string>{"VAL"})) << text;
+    EXPECT_EQ(poly_seq_rows(text), poly_seq_rows(source)) << text;
 }
 
 /// Two tokenless entities without atoms that share chain A, each with its own

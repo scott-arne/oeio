@@ -989,6 +989,25 @@ Component& find_or_add_component(Structure& s, const std::string& id) {
     return s.components.back();
 }
 
+/// The label id a polymer residue \p r keeps: the sequence entry at its label
+/// position when the recorded SEQRES names map that entry to \p r's name, so
+/// the residue was not renamed since the molecule was written and takes its
+/// label variant back (ALA1, HIS; spec 10.6, Decision 32); \p r's name
+/// otherwise, as Decision 10 has it (edited residues, molecules without
+/// recorded names).
+std::string restored_label_id(const Structure& s, const Residue& r) {
+    if (s.meta.seqres_names.empty() || r.entity_id.empty() || !r.label_seq_id) return r.name;
+    const auto e = std::find_if(s.entities.begin(), s.entities.end(),
+                                [&r](const Entity& x) { return x.id == r.entity_id; });
+    if (e == s.entities.end()) return r.name;
+    const int n = *r.label_seq_id;
+    if (n < 1 || n > static_cast<int>(e->sequence.size())) return r.name;
+    const std::string& entry = e->sequence[static_cast<std::size_t>(n - 1)];
+    if (entry == r.name) return r.name;
+    const auto recorded = s.meta.seqres_names.find(entry);
+    return recorded != s.meta.seqres_names.end() && recorded->second == r.name ? entry : r.name;
+}
+
 /// The sorted signature of a header component's template, or nothing when
 /// it has none or an atom lacks a charge (a wwPDB template, never one that
 /// from_oemol wrote).
@@ -1028,7 +1047,11 @@ bool free_for(const Structure& s, const std::string& id, const Signature& key) {
 /// molecule, whose per-instance chemistry rides in Model::bonds and the atom
 /// charges). A non-polymer residue whose name such a residue also uses (a
 /// free GLU next to protein GLU) is treated the same way, so written files
-/// keep the standard name other tools expect.
+/// keep the standard name other tools expect. The exception (spec 10.6,
+/// Decision 32): a polymer residue that was not renamed since the molecule
+/// was written takes its sequence entry back as label_comp_id when the
+/// recorded SEQRES names vouch for it (restored_label_id), so the written
+/// _atom_site agrees with _entity_poly_seq.
 ///
 /// Other non-polymer residues get spec 7.1 component variants: per auth
 /// name, each new signature in order of first appearance; the first keeps
@@ -1060,8 +1083,12 @@ void assign_components(Structure& s, const Built& b) {
         for (std::size_t ri = 0; ri < m.chains[ci].residues.size(); ++ri) {
             Residue& r = m.chains[ci].residues[ri];
             if (polymer_names.count(r.name) != 0) {
-                r.label_comp_id = r.name;
-                find_or_add_component(s, r.name);
+                // Only a residue that itself keeps its name can take a label
+                // variant back; one admitted by sharing a polymer's name keeps
+                // the name (spec 10.6).
+                r.label_comp_id =
+                    keeps_auth_name(s, r, b.kind[ci][ri]) ? restored_label_id(s, r) : r.name;
+                find_or_add_component(s, r.label_comp_id);
                 continue;
             }
             const Template& t = templates[ci][ri];
