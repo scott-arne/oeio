@@ -1750,8 +1750,9 @@ under the rules of section 10.1. Terms are those of sections 10.3 to 10.5;
   - HIS/HIE through an OEMol: `label_comp_id` HIS [HIE];
   - the residue at the `ALA1` position renamed to VAL: `label_comp_id` VAL
     and the sequences kept [the same];
-  - molecules without recorded names, and files read and written without an
-    OEMol: as 0.7.4.
+  - every other molecule without recorded names (the single-entity chain
+    rule above is the one intended change for them), and files read and
+    written without an OEMol: as 0.7.4.
 - **Tests (gtest).** One per behaviour case through `to_oemol`,
   `from_oemol` and the writer (the HIS/HIE and single-entity `ALA1`
   fixtures built in the test, multi-hop cases through the mmCIF writer and
