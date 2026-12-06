@@ -5,6 +5,20 @@ All notable changes to `oeio` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Label variants survive an unrelated edit, and literal SEQRES edits
+  read again.** When another PDB pair of an OEMol was edited, a label
+  variant on a chain of its own came back as its SEQRES (author) name (an
+  Amber-style HIS as HIE, a Schrodinger `ALA1` as ALA). It now keeps its
+  label id while the chain's SEQRES is unedited; for variants longer than
+  three characters this also holds for OEMols written by 0.7.3 and earlier.
+  A SEQRES pair edited to write a recorded label id literally (`HIE GLY` to
+  `HIE HIS` on a chain where HIS is written as HIE) passed the chain through
+  as text in 0.7.4; it is read again as 0.7.3 read it.
+
 ## [0.7.4] - 2026-12-05
 
 ### Fixed

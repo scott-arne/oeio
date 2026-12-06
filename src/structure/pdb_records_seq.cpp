@@ -408,6 +408,23 @@ bool split_shared_chain(const SeqresBlock& b, const std::vector<std::size_t>& ow
     return true;
 }
 
+/// The hinted sequence of \p owner, the one entity listing \p b's chain,
+/// when \p b's names equal it under the names split_shared_chain uses: the
+/// chain's SEQRES is unedited, so the entity keeps its label ids (spec 10.6).
+/// Nothing otherwise, and the block's names are taken as before.
+std::optional<std::vector<std::string>> unedited_hint(const SeqresBlock& b, std::size_t owner,
+                                                      const std::vector<Model>& models,
+                                                      const SequenceHints& hints,
+                                                      const std::map<std::string, std::string>& recorded,
+                                                      const std::vector<Entity>& entities) {
+    const auto h = hints.find(entities[owner].id);
+    if (h == hints.end() || h->second.empty()) return std::nullopt;
+    std::vector<Entity> hinted = entities;
+    hinted[owner].sequence = h->second;
+    if (mapped_names(h->second, author_names(models, hinted, recorded)) != b.names) return std::nullopt;
+    return h->second;
+}
+
 /// Assigns each block's sequence to an entity in \p entities.
 ///
 /// Chains already listed by an entity (COMPND CHAIN) keep that entity; when no
@@ -439,7 +456,8 @@ bool assign_sequences(const std::vector<SeqresBlock>& blocks, const std::vector<
                 if (mapped_names(entities[owner].sequence, author_names(models, entities, recorded)) != b.names)
                     return false;
             } else {
-                entities[owner].sequence = b.names;
+                entities[owner].sequence =
+                    unedited_hint(b, owner, models, hints, recorded, entities).value_or(b.names);
             }
             assigned[owner] = true;
         } else if (owner != entities.size()) {
@@ -548,17 +566,34 @@ void read_seq(const std::vector<PdbRecord>& records, Structure& s, const Sequenc
     if (!dbref.empty()) map_or_pass(dbref, parse_dbrefs, render_dbrefs, s.dbrefs, s);
     if (!seqadv.empty()) map_or_pass(seqadv, parse_seqadvs, render_seqadvs, s.seqadvs, s);
     if (!seqres.empty()) {
-        const auto decode = [&s, &hints](const std::vector<PdbRecord>& group) {
-            std::optional<std::vector<Entity>> entities(s.entities);
-            const std::optional<std::vector<SeqresBlock>> blocks = parse_seqres(group);
-            if (!blocks || !assign_sequences(*blocks, s.models, *entities, hints, s.meta.seqres_names))
-                entities.reset();
+        // One decode and reproduce check under the given names, without
+        // touching s: map_or_pass would record a pass-through on failure.
+        const auto attempt = [&s, &seqres](const std::map<std::string, std::string>& names,
+                                           const SequenceHints& with_hints)
+            -> std::optional<std::vector<Entity>> {
+            std::vector<Entity> entities = s.entities;
+            const std::optional<std::vector<SeqresBlock>> blocks = parse_seqres(seqres);
+            if (!blocks || !assign_sequences(*blocks, s.models, entities, with_hints, names)) return std::nullopt;
+            std::vector<PdbRecord> rendered;
+            render_seqres(entities, s.models, names, rendered);
+            if (!reproduces(seqres, rendered)) return std::nullopt;
             return entities;
         };
-        const auto render = [&s](const std::vector<Entity>& entities, std::vector<PdbRecord>& out) {
-            render_seqres(entities, s.models, s.meta.seqres_names, out);
-        };
-        map_or_pass(seqres, decode, render, s.entities, s);
+        std::optional<std::vector<Entity>> decoded = attempt(s.meta.seqres_names, hints);
+        if (!decoded && !s.meta.seqres_names.empty()) {
+            // An edit the recorded names cannot reproduce (a recorded label id
+            // written literally): read the group as its records alone say,
+            // without the block's sequences either, since the 10.4 inference
+            // would map a hinted variant to a renamed residue and mask a pair
+            // edit made alike; drop the names so later renders agree (spec 10.6).
+            decoded = attempt({}, SequenceHints{});
+            if (decoded) s.meta.seqres_names.clear();
+        }
+        if (decoded) {
+            s.entities = std::move(*decoded);
+        } else {
+            s.extra_pdb_records.insert(s.extra_pdb_records.end(), seqres.begin(), seqres.end());
+        }
     }
     if (!modres.empty()) map_or_pass(modres, parse_modres, render_modres, s.modres, s);
 }

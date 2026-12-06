@@ -4311,6 +4311,78 @@ TEST(Roundtrip, SourceSchemeHoldingLabelIdsKeepsSequences) {
     EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
 }
 
+/// Entity 1 (sequence ALA1 GLY, Schrodinger style) on a chain of its own.
+std::string variant_on_own_chain() {
+    return std::string(R"(data_t
+loop_
+_entity.id
+_entity.type
+_entity.pdbx_description
+1 polymer 'FIRST'
+loop_
+_entity_poly.entity_id
+_entity_poly.type
+_entity_poly.pdbx_strand_id
+1 'polypeptide(L)' A
+loop_
+_entity_poly_seq.entity_id
+_entity_poly_seq.num
+_entity_poly_seq.mon_id
+1 1 ALA1
+1 2 GLY
+)") + PASSTHROUGH_COMPND +
+           atom_site_with("ATOM   1 N N  . ALA1 A 1 1 ? 0.000 0.000 0.000 1.00 10.00 ? 1 ALA A N  1\n"
+                          "ATOM   2 C CA . ALA1 A 1 1 ? 1.458 0.000 0.000 1.00 10.00 ? 1 ALA A CA 1\n"
+                          "ATOM   3 N N  . GLY  A 1 2 ? 5.000 0.000 0.000 1.00 10.00 ? 2 GLY A N  1\n"
+                          "ATOM   4 C CA . GLY  A 1 2 ? 6.458 0.000 0.000 1.00 10.00 ? 2 GLY A CA 1\n");
+}
+
+/// An unrelated pair edit forces pass 2; the chain's SEQRES is unedited, so
+/// the three-character variant keeps its label id HIS (0.7.4 wrote HIE).
+TEST(Roundtrip, ThreeCharacterVariantOnOwnChainKeepsTheLabelIdInPass2) {
+    const Structure s = MmcifDocument(three_character_variant_on_own_chain(), "t").read_block(0);
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), (std::map<std::string, std::vector<std::string>>{{"1", {"HIS", "GLY"}}})) << text;
+}
+
+/// The same for a variant SEQRES cannot hold (ALA1; 0.7.4 wrote ALA).
+TEST(Roundtrip, VariantOnOwnChainKeepsTheLabelIdInPass2) {
+    const Structure s = MmcifDocument(variant_on_own_chain(), "t").read_block(0);
+    ASSERT_EQ(sequences_of(s), (std::map<std::string, std::vector<std::string>>{{"1", {"ALA1", "GLY"}}}));
+    const std::string text = written_after_pairs_pass(s);
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), sequences_of(s)) << text;
+}
+
+/// Without recorded names (a block written by 0.7.3 or earlier) the 10.4
+/// inference maps the hint ALA1 to ALA, so the variant is kept there too.
+TEST(Roundtrip, VariantOnOwnChainKeepsTheLabelIdInPass2WithoutRecordedNames) {
+    const Structure s = MmcifDocument(variant_on_own_chain(), "t").read_block(0);
+    OEChem::OEGraphMol mol;
+    to_oemol(s, 0, mol);
+    const std::string block = without_seqres_names(OEChem::OEGetMMCIFData(mol));
+    ASSERT_EQ(block.find("_oeio_seqres_names"), std::string::npos) << block;
+    OEChem::OESetMMCIFData(mol, block);
+    OEChem::OEAddPDBData(mol, "REMARK", "  99 FORCES THE PAIRS PASS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), sequences_of(s)) << text;
+}
+
+/// A SEQRES edit that writes the recorded label id literally (HIS, recorded
+/// as HIE) cannot be reproduced under the recorded names; it is read as
+/// 0.7.3 read it, with the SEQRES names, instead of passing through.
+TEST(Roundtrip, LiteralLabelIdSeqresEditIsReadAsBefore) {
+    OEChem::OEGraphMol mol;
+    to_oemol(MmcifDocument(three_character_variant_on_own_chain(), "t").read_block(0), 0, mol);
+    edit_seqres(mol, "HIE GLY", "HIE HIS");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), (std::map<std::string, std::vector<std::string>>{{"1", {"HIE", "HIS"}}})) << text;
+    EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
+}
+
 /// Two tokenless entities without atoms that share chain A, each with its own
 /// sequence.
 std::string two_atomless_entities_sharing_a() {
