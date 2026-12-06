@@ -260,7 +260,7 @@ git commit -m "fix: keep unedited single-entity sequences in pass 2 and read unr
 **Depends on:** Task 1
 
 **Files:**
-- Modify: `src/structure/oemol_from.cpp` (a helper beside `keeps_auth_name`; `assign_components`' polymer branch)
+- Modify: `src/structure/oemol_from.cpp` (a helper beside `keeps_auth_name`; `assign_components`' polymer branch and its doc comment)
 - Modify: `CHANGELOG.md` (a second bullet under the `[Unreleased]` Fixed section Task 1 added)
 - Delete: `BACKLOG.md` (its last entry is resolved)
 - Test: `tests/cpp/structure/test_roundtrip.cpp`
@@ -380,13 +380,17 @@ In `assign_components`, the polymer branch becomes:
 
 ```cpp
             if (polymer_names.count(r.name) != 0) {
-                r.label_comp_id = restored_label_id(s, r);
+                // Only a residue that itself keeps its name can take a label
+                // variant back; one admitted by sharing a polymer's name keeps
+                // the name (spec 10.6).
+                r.label_comp_id =
+                    keeps_auth_name(s, r, b.kind[ci][ri]) ? restored_label_id(s, r) : r.name;
                 find_or_add_component(s, r.label_comp_id);
                 continue;
             }
 ```
 
-Leave the rest of `assign_components` unchanged.
+Update the doc comment above `assign_components` (`src/structure/oemol_from.cpp` ~1025-1040), which says polymer and branched residues use their name as `label_comp_id`, to add the exception: an unedited polymer residue takes its sequence entry back when the recorded SEQRES names vouch for it (`restored_label_id`). In `tests/cpp/structure/test_roundtrip.cpp`, update the comment above `ThreeCharacterVariantKeepsSequencesOverThreeHops` (it says a three-character variant's written `label_comp_id` is its author name, HIE, after one hop) to say the written label id is now the variant (HIS) and the test guards the sequences on every hop. Leave the rest of `assign_components` unchanged.
 
 - [ ] **Step 4: Run the new tests and the suites**
 
