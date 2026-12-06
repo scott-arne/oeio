@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Single-entity chains (spec 10.6): in `assign_sequences`, a SEQRES block whose chain one existing entity lists, read for the first time, takes that entity's hinted sequence when the block's names equal the hint mapped through `author_names` over the entities with their hints; otherwise the block's names, as now. The relaxed branch (owner already assigned) and the branches for entities created from SEQRES are unchanged; without hints nothing changes.
-- Fallback (spec 10.6): in `read_seq`, when the SEQRES group, decoded and rendered with the recorded names, does not reproduce its records and the recorded names are non-empty, the group is decoded and rendered again with an empty table; if that reproduces, `s.meta.seqres_names` is cleared and the second decode is the result; otherwise the group passes through as text, as now. The fallback runs only when the first attempt fails.
+- Fallback (spec 10.6): in `read_seq`, when the SEQRES group, decoded and rendered with the recorded names, does not reproduce its records and the recorded names are non-empty, the group is decoded and rendered again with an empty table and no hints; if that reproduces, `s.meta.seqres_names` is cleared and the second decode is the result; otherwise the group passes through as text, as now. The fallback runs only when the first attempt fails.
 - Label ids (spec 10.6, Decision 32): in `assign_components`, a polymer residue that keeps its name today (`keeps_auth_name`), with an entity id and a label sequence number within its entity's sequence, whose sequence entry differs from its name, gets the entry as `label_comp_id` (component found or added under it) when the recorded names map the entry to the residue's name; otherwise its name, as now. Molecules without recorded names keep today's label ids.
 - Unchanged: files read and written without an OEMol, every round-4 and round-5 test (spec 10.4 and 10.5 behaviour lists), and every other molecule without recorded names except the single-entity chain rule.
 - Each `BACKLOG.md` entry is removed in the commit that resolves it, and the file is deleted once it is empty (spec 10.1 rules).
@@ -37,6 +37,11 @@
 - Recorded names: `include/oeio/structure/structure.h` `Metadata::seqres_names` (label id -> SEQRES name); `src/structure/pdb_records_seq.cpp:283-311` (`author_names` with `recorded`).
 - Round-trip test shape and helpers in `tests/cpp/structure/test_roundtrip.cpp`: `written_after_pairs_pass` (668), `record_lines` (326), `poly_seq_rows` (3934), `rename_residues` (3969), `schrodinger_structure` (4045), `edit_seqres` (4051), `without_seqres_names` (4067), `three_character_variant_on_own_chain` (4200), `oemol_hops` (4240), fixture builders using `PASSTHROUGH_COMPND` and `atom_site_with`, `EditedSharedSeqresPassesThrough` (round 4, an edit that reproduces neither way).
 - Error handling: none new; every new path falls back to existing behaviour.
+
+
+## Corrections
+
+Correction (2026-12-06), decision 31 (An edited SEQRES the recorded names cannot reproduce is read as 0.7.3 read it): Task 1's implementer found that the fallback, retried with the block's sequences as hints, lets the section 10.4 inference map a hinted variant to a renamed residue's new name, so `SchrodingerResidueAndSeqresRenamedAlikeIsAnEdit` (round 5) failed: a residue and pair renamed alike were masked again. The user chose to retry without hints as well: the fallback reads the group as the SEQRES records alone say. Spec 10.6 and Decision 31 are corrected; Task 1 Step 4's code below carries the hints as a parameter.
 
 ---
 
@@ -185,22 +190,25 @@ In `read_seq`, replace the SEQRES block (the `decode`/`render` lambdas and their
     if (!seqres.empty()) {
         // One decode and reproduce check under the given names, without
         // touching s: map_or_pass would record a pass-through on failure.
-        const auto attempt = [&s, &hints, &seqres](const std::map<std::string, std::string>& names)
+        const auto attempt = [&s, &seqres](const std::map<std::string, std::string>& names,
+                                           const SequenceHints& with_hints)
             -> std::optional<std::vector<Entity>> {
             std::vector<Entity> entities = s.entities;
             const std::optional<std::vector<SeqresBlock>> blocks = parse_seqres(seqres);
-            if (!blocks || !assign_sequences(*blocks, s.models, entities, hints, names)) return std::nullopt;
+            if (!blocks || !assign_sequences(*blocks, s.models, entities, with_hints, names)) return std::nullopt;
             std::vector<PdbRecord> rendered;
             render_seqres(entities, s.models, names, rendered);
             if (!reproduces(seqres, rendered)) return std::nullopt;
             return entities;
         };
-        std::optional<std::vector<Entity>> decoded = attempt(s.meta.seqres_names);
+        std::optional<std::vector<Entity>> decoded = attempt(s.meta.seqres_names, hints);
         if (!decoded && !s.meta.seqres_names.empty()) {
             // An edit the recorded names cannot reproduce (a recorded label id
-            // written literally): read the group as 0.7.3 did, and drop the
-            // names so every later render agrees with it (spec 10.6).
-            decoded = attempt({});
+            // written literally): read the group as its records alone say,
+            // without the block's sequences either, since the 10.4 inference
+            // would map a hinted variant to a renamed residue and mask a pair
+            // edit made alike; drop the names so later renders agree (spec 10.6).
+            decoded = attempt({}, SequenceHints{});
             if (decoded) s.meta.seqres_names.clear();
         }
         if (decoded) {

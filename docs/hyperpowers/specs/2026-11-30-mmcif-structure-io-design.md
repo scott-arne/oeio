@@ -278,8 +278,13 @@
 - **An edited SEQRES the recorded names cannot reproduce is read as 0.7.3
   read it.** Added in the sixth backlog round (section 10.6). When pass 2's
   SEQRES group fails its reproduce check under the recorded names but
-  passes without them, the molecule's recorded names are dropped and the
-  group is accepted, its entities holding the SEQRES names. Rejected:
+  passes without them and without the block's sequences (hints), the
+  molecule's recorded names are dropped and the group is accepted, its
+  entities holding the SEQRES names. Corrected during execution: the first
+  version kept the hints, and the section 10.4 inference then took a
+  renamed residue's new name, so a residue and its SEQRES pair renamed
+  alike split the shared chain and the edit was masked again (Decision
+  29's deliberate change). Rejected:
   reconciling the edit position by position so unchanged positions keep
   their label ids (the per-id name map cannot hold a literal next to a
   mapped id at another position, so it needs a model change); keeping the
@@ -1707,15 +1712,19 @@ under the rules of section 10.1. Terms are those of sections 10.3 to 10.5;
   - In `read_seq`, when the SEQRES group, decoded and rendered with the
     recorded names, does not reproduce its records and the recorded names
     are non-empty, the group is decoded and rendered again with an empty
-    table. If that reproduces, `s.meta.seqres_names` is cleared and the
-    second decode is the result; otherwise the group passes through as
-    text, as now. Clearing makes every later render of this Structure, and
+    table and no hints, as the SEQRES records alone say. If that
+    reproduces, `s.meta.seqres_names` is cleared and the second decode is
+    the result; otherwise the group passes through as text, as now. The
+    hints stay out because the section 10.4 inference would map a hinted
+    variant to a renamed residue's new name and mask a pair edit made the
+    same way (section 10.5's deliberate change). Clearing makes every later render of this Structure, and
     `assign_components`, behave as without recorded names, so the result is
     the 0.7.3 reading of the group (edited entities hold the SEQRES names).
   - The fallback runs only when the first attempt fails, so every case that
     reproduces under the recorded names (round 5's tests among them) is
-    unchanged. A molecule whose other chains need the recorded names to
-    reproduce still passes the group through, as today.
+    unchanged. A molecule whose other chains need the recorded names or
+    the block's sequences to reproduce (a variant, a shared chain) still
+    passes the group through, as today.
 - **Label ids after an OEMol hop** (entry "Schrodinger OEMols carry no
   SEQRES pairs for chain R after the second hop", and section 10.5's known
   limit). Verified on 0.7.4: the Schrodinger fixture through an OEMol is
