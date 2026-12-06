@@ -268,6 +268,36 @@
   recording the SEQRES records themselves (duplicates SEQRES state and
   needs restore logic of its own); learning names from the pairs (an edit
   at a variant that occurs once would read as unedited).
+- **Pass 2 keeps a single-entity chain's block sequence when it is
+  unedited.** Added in the sixth backlog round (section 10.6). A SEQRES
+  chain listed by one entity takes the entity's block sequence when the
+  SEQRES equals it under the current names, as Decision 26 does for shared
+  chains; otherwise the SEQRES names, as before. Rejected: keeping the
+  SEQRES names (an unrelated pair edit then renames label variants to
+  author names).
+- **An edited SEQRES the recorded names cannot reproduce is read as 0.7.3
+  read it.** Added in the sixth backlog round (section 10.6). When pass 2's
+  SEQRES group fails its reproduce check under the recorded names but
+  passes without them, the molecule's recorded names are dropped and the
+  group is accepted, its entities holding the SEQRES names. Rejected:
+  reconciling the edit position by position so unchanged positions keep
+  their label ids (the per-id name map cannot hold a literal next to a
+  mapped id at another position, so it needs a model change); keeping the
+  pass-through (an edit that 0.7.3 read becomes text).
+- **An unedited polymer residue gets its sequence entry back as its label
+  id.** Added in the sixth backlog round (section 10.6), refining Decision
+  10's "polymer and branched residues keep their names". `assign_components`
+  gives a polymer residue whose entity sequence entry at its label position
+  differs from its name that entry as `label_comp_id` when the recorded
+  SEQRES names map the entry to the residue's current name (it was not
+  renamed); an edited residue, and every residue of a molecule without
+  recorded names, keeps its name. Written files then agree with
+  `_entity_poly_seq` (`ALA1`, `HIS`) and the next OEMol renders SEQRES
+  through them. Rejected: inferring a long variant's SEQRES name from the
+  residue at its label position when building an OEMol (fixes `ALA1` only,
+  and written files stay inconsistent); storing a label id and a SEQRES
+  name per sequence position (removes the ambiguity, but changes the model,
+  every reader and writer, and equality).
 
 ## 1. Summary
 
@@ -1139,7 +1169,7 @@ the written file.
 ## 10. Delivery stages
 
 The original plan has four stages in dependency order, a fifth added after
-the final review and a sixth for its backlog; the seventh to the tenth are
+the final review and a sixth for its backlog; the seventh to the eleventh are
 follow-up plans of their own, for the backlogs left after merges.
 Each stage ends with its tests green and leaves the library
 releasable (the new handler is registered only in stage 4).
@@ -1172,6 +1202,8 @@ releasable (the new handler is registered only in stage 4).
    them, section 10.4.
 10. **Fifth backlog round** (added after the 0.7.3 release): the entry the
     fourth round deferred to `BACKLOG.md`, section 10.5.
+11. **Sixth backlog round** (added after the 0.7.4 release): the three
+    entries the fifth round deferred to `BACKLOG.md`, section 10.6.
 
 ### 10.1 Backlog round
 
@@ -1625,7 +1657,8 @@ known limit of section 10.4. Terms are those of sections 10.3 and 10.4.
   - a block without `_oeio_seqres_names` (written by 0.7.3 or earlier),
     residue at the `ALA1` position renamed: as 0.7.3, chain R passes
     through as text.
-  - Known limit: after an OEMol hop the written `_atom_site.label_comp_id`
+  - Known limit, lifted in section 10.6: after an OEMol hop the written
+    `_atom_site.label_comp_id`
     of a three-character variant is the author name (HIE) while
     `_entity_poly_seq` keeps the label id (HIS), as Decision 10 already does
     for `ALA1`; 0.7.3 wrote HIE in both, because pass 2 replaced the
@@ -1640,6 +1673,92 @@ known limit of section 10.4. Terms are those of sections 10.3 and 10.4.
   results.
 - **Docs.** Section 10.4's two known limits point here; `CHANGELOG.md`
   gains a Fixed entry under `[Unreleased]`; the `BACKLOG.md` entry is
+  removed and the empty file deleted (section 10.1 rules).
+
+### 10.6 Sixth backlog round
+
+The three `BACKLOG.md` entries the fifth round deferred are resolved here,
+under the rules of section 10.1. Terms are those of sections 10.3 to 10.5;
+"recorded names" are `Metadata::seqres_names`, read from
+`_oeio_seqres_names` (Decision 29).
+
+- **Single-entity chains in pass 2** (entry "Pass 2 replaces a
+  single-owner chain's label variants with author names"). Verified on
+  0.7.4: an HIS-labelled, HIE-authored residue on a chain of its own,
+  through an OEMol with only an added `REMARK 99` pair, is written with
+  `_entity_poly_seq` HIE; 0.7.3 behaved the same.
+  - In `assign_sequences`, a SEQRES block whose chain one existing entity
+    lists, read for the first time, takes that entity's hinted sequence
+    when the block's names equal the hint mapped through `author_names`
+    over the entities with their hints (the names `split_shared_chain`
+    uses); otherwise the block's names, as now. The relaxed branch (the
+    owner already holds a sequence from a shared chain) and the branches
+    for entities created from SEQRES are unchanged; without hints (a PDB
+    file read) nothing changes.
+  - With recorded names the HIS hint maps to HIE and is kept. Without them
+    (a block written by 0.7.3 or earlier) the section 10.4 inference maps a
+    hint `ALA1` to the residue's name, so a single-entity `ALA1` chain keeps
+    `ALA1` too; a three-character hint is not mapped there, so HIS against
+    HIE still takes the SEQRES names, as before.
+- **Edits the recorded names cannot reproduce** (entry "A SEQRES edit that
+  writes a recorded label id literally passes the chain through").
+  Verified on 0.7.4: `HIE GLY` edited to `HIE HIS` on a chain whose
+  recorded names map HIS to HIE passes the SEQRES through as text.
+  - In `read_seq`, when the SEQRES group, decoded and rendered with the
+    recorded names, does not reproduce its records and the recorded names
+    are non-empty, the group is decoded and rendered again with an empty
+    table. If that reproduces, `s.meta.seqres_names` is cleared and the
+    second decode is the result; otherwise the group passes through as
+    text, as now. Clearing makes every later render of this Structure, and
+    `assign_components`, behave as without recorded names, so the result is
+    the 0.7.3 reading of the group (edited entities hold the SEQRES names).
+  - The fallback runs only when the first attempt fails, so every case that
+    reproduces under the recorded names (round 5's tests among them) is
+    unchanged. A molecule whose other chains need the recorded names to
+    reproduce still passes the group through, as today.
+- **Label ids after an OEMol hop** (entry "Schrodinger OEMols carry no
+  SEQRES pairs for chain R after the second hop", and section 10.5's known
+  limit). Verified on 0.7.4: the Schrodinger fixture through an OEMol is
+  written with `_atom_site.label_comp_id` ALA and SER where
+  `_entity_poly_seq` says `ALA1` and `SER1`; the next `to_oemol` writes no
+  SEQRES pair for chain R.
+  - In `assign_components`, for a polymer residue that keeps its name today
+    (`keeps_auth_name`), with an entity id and a label sequence number
+    within its entity's sequence, whose sequence entry differs from its
+    name: when the recorded names map that entry to the residue's name,
+    `label_comp_id` is the entry and its component is found or added under
+    that id (`find_or_add_component`); otherwise the name, as now. Recorded
+    names are absent for molecules written by 0.7.3 and earlier, for OEChem
+    PDB-origin molecules, and after the fallback above: all keep today's
+    label ids.
+  - Assumption: the block carries the variant's `_chem_comp` row (the
+    Schrodinger fixture's `ALA1` template), so the written file names a
+    component for the restored id; validate via the written-file test
+    below.
+- **Behaviour** (0.7.4 result in brackets):
+  - HIS/HIE on a chain of its own, an unrelated pair edited: HIS kept [HIE];
+  - an `ALA1` variant on a chain of its own, pass 2 forced: `ALA1` kept
+    [ALA]; the same with `_oeio_seqres_names` stripped from the block (a
+    0.7.3 OEMol): `ALA1` kept [ALA];
+  - `HIE GLY` edited to `HIE HIS`: `_entity_poly_seq` HIE, HIS and no
+    SEQRES passthrough [passthrough];
+  - an edit that reproduces neither way: passthrough [passthrough];
+  - the Schrodinger fixture through an OEMol: `_atom_site.label_comp_id`
+    `ALA1` and `SER1` on the variant residues, `_chem_comp` rows for both
+    [ALA, SER]; through a second hop: the OEMol carries chain R's SEQRES
+    pair, and the sequences are kept [no pair];
+  - HIS/HIE through an OEMol: `label_comp_id` HIS [HIE];
+  - the residue at the `ALA1` position renamed to VAL: `label_comp_id` VAL
+    and the sequences kept [the same];
+  - molecules without recorded names, and files read and written without an
+    OEMol: as 0.7.4.
+- **Tests (gtest).** One per behaviour case through `to_oemol`,
+  `from_oemol` and the writer (the HIS/HIE and single-entity `ALA1`
+  fixtures built in the test, multi-hop cases through the mmCIF writer and
+  reader); the existing tests keep their results, except a test that pins
+  section 10.5's known limit, which is updated to the new label ids.
+- **Docs.** Section 10.5's known limit points here; `CHANGELOG.md` gains a
+  Fixed entry under `[Unreleased]`; the three `BACKLOG.md` entries are
   removed and the empty file deleted (section 10.1 rules).
 
 ## 11. Out of scope
