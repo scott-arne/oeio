@@ -34,6 +34,17 @@ const std::string* cell_of(const Table& t, std::size_t row, const std::string& i
     return &cell(ci, it->second.second, row);
 }
 
+/// True when \p tag begins with \p prefix (lower case), comparing each of
+/// the tag's characters through the transform lower() applies. Only the
+/// tags of the requested category are copied, not every tag of the block.
+bool starts_with_lower(const std::string& tag, const std::string& prefix) {
+    if (tag.size() < prefix.size()) return false;
+    for (std::size_t i = 0; i < prefix.size(); ++i) {
+        if (static_cast<char>(std::tolower(static_cast<unsigned char>(tag[i]))) != prefix[i]) return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool is_null(const std::string& raw) { return raw_is_null(raw); }
@@ -113,9 +124,8 @@ Table find_table(const gemmi::cif::Block& block, const std::string& category) {
     const std::string prefix = lower(category) + ".";
     auto add = [&](const gemmi::cif::Item& item, const std::string& tag, std::size_t col,
                    std::size_t rows) {
-        const std::string lt = lower(tag);
-        if (lt.compare(0, prefix.size(), prefix) != 0) return;
-        table.columns.emplace(lt.substr(prefix.size()), std::make_pair(&item, col));
+        if (!starts_with_lower(tag, prefix)) return;
+        table.columns.emplace(lower(tag.substr(prefix.size())), std::make_pair(&item, col));
         table.row_count = std::max(table.row_count, rows);
     };
     for (const gemmi::cif::Item& item : block.items) {

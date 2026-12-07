@@ -21,6 +21,7 @@ add_executable(oeio_tests
     test_serialize.cpp
     test_read_status.cpp
     structure/test_structure.cpp
+    structure/test_cif_table.cpp
     structure/test_pdb_records_core.cpp
     structure/test_pdb_records_crystal.cpp
     structure/test_pdb_records_entity.cpp
