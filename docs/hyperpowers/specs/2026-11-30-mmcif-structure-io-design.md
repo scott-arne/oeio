@@ -303,6 +303,22 @@
   and written files stay inconsistent); storing a label id and a SEQRES
   name per sequence position (removes the ambiguity, but changes the model,
   every reader and writer, and equality).
+- **Performance work keeps every output byte.** Added in the performance
+  round (section 10.7). Each change there reproduces, byte for byte, the
+  written mmCIF, the header MMCIF block and PDB pairs `to_oemol` attaches,
+  and the atom and bond lists of a fixed corpus captured before the first
+  change. OEChem's perception steps, which take about 80% of `to_oemol`, stay
+  as section 5.4 orders them. Rejected: skipping or reordering perception
+  steps (faster, but the topology would no longer equal OEChem's PDB reader),
+  and caching the parsed header between `to_oemol` and `from_oemol` (saves
+  about 200 ms on a 99k-atom structure, at the cost of keying a cache on block
+  text that the caller can edit).
+- **`find_table` matches tags in place.** Added in the performance round.
+  It compares each tag's category prefix case-insensitively without copying,
+  with the `std::tolower` call `lower()` uses, and lowercases only the tags it
+  keeps. Rejected: a category index built once per block (faster in theory,
+  but it would be passed to all 68 `find_table` call sites, for a cost the
+  in-place match already removes).
 
 ## 1. Summary
 
@@ -1174,8 +1190,9 @@ the written file.
 ## 10. Delivery stages
 
 The original plan has four stages in dependency order, a fifth added after
-the final review and a sixth for its backlog; the seventh to the eleventh are
-follow-up plans of their own, for the backlogs left after merges.
+the final review and a sixth for its backlog; the seventh to the twelfth are
+follow-up plans of their own, for the backlogs left after merges and for
+performance.
 Each stage ends with its tests green and leaves the library
 releasable (the new handler is registered only in stage 4).
 
@@ -1209,6 +1226,8 @@ releasable (the new handler is registered only in stage 4).
     fourth round deferred to `BACKLOG.md`, section 10.5.
 11. **Sixth backlog round** (added after the 0.7.4 release): the three
     entries the fifth round deferred to `BACKLOG.md`, section 10.6.
+12. **Performance round** (added after the 0.7.5 release): four
+    output-preserving speedups found by profiling, section 10.7.
 
 ### 10.1 Backlog round
 
@@ -1774,6 +1793,122 @@ under the rules of section 10.1. Terms are those of sections 10.3 to 10.5;
 - **Docs.** Section 10.5's known limit points here; `CHANGELOG.md` gains a
   Fixed entry under `[Unreleased]`; the three `BACKLOG.md` entries are
   removed and the empty file deleted (section 10.1 rules).
+
+### 10.7 Performance round
+
+Four speedups in oeio's own code, found by profiling a release build with
+symbols (macOS `sample`). None changes behaviour; Decision 33 sets the bar
+(byte-identical output on a fixed corpus) and section 5.4's perception order
+stays. Baseline (2026-12-07, 0.7.5, Apple silicon), 1VQN (99,077 atoms,
+4,238 `_struct_conn` rows): gemmi parse 35 ms, `read_block` 361 ms,
+`to_oemol` 1,300 ms (OEChem perception about 80%, the header MMCIF block
+about 15%), `from_oemol` 301 ms, `write_mmcif_block` 372 ms. 1CRN reads in
+10.9 ms end to end, 1L2Y (38 models) in 76 ms.
+
+- **Category lookup** (`find_table`, `cif_table.cpp`). Today every call
+  copies and lowercases every tag of the block; on 1CRN that is 52% of
+  `read_block`, and the four loops over a block's categories call it once
+  per category. The function keeps its signature and its scan of the
+  block's items. A tag matches when it is at least as long as the prefix
+  (`lower(category) + "."`) and each of the prefix's characters equals
+  `std::tolower` of the tag's character at that position (the transform
+  `lower()` applies); only a matching tag is lowercased and its item name
+  stored. A tag equal to the prefix (`_struct.`) still matches with an empty
+  item name, as today. The columns, row counts and `category` of every
+  table are unchanged (Decision 34).
+- **Connection ids** (`conn_id`, `mmcif_carriers.cpp`). `conn_id(c, i)` counts
+  the connections of `c[i]`'s type up to `i`, so building every id is
+  quadratic; it runs in the reader, the header block, `from_oemol` and the
+  writer, about 150 ms per cycle on 1VQN. A new
+  `std::vector<std::string> conn_ids(const std::vector<Connection>&)` returns
+  every id in one pass with a per-type counter; `conn_rows` uses it. The
+  reader (`read_connections`), which names each connection as it appends
+  it, keeps a per-type counter in its loop. `conn_id` stays for other
+  callers, and each id equals what `conn_id` returns.
+- **Table cells** (`Table`, `cif_table.h/.cpp`; the `_atom_site` loop of
+  `mmcif_read.cpp`).
+  - Inside `num`, `integer` and `str`: a cell that is not a null marker and
+    does not start with `'`, `"` or `;` is used as the text directly (gemmi's
+    `as_string` returns it unchanged); any other non-null cell goes through
+    `as_string` once. The `raw`/`raw_literal` round trip `num` and `integer`
+    take today is dropped, since `raw_literal(literal_raw(t))` is `t` for
+    every `t`. Parsing (`strtod`, `strtol`), the range and finiteness checks
+    and the error messages are unchanged.
+  - A column handle: `Table::column(item)` returns a `Table::Column` (the
+    resolved item and column, or none for a missing column), and `raw`,
+    `str`, `num` and `integer` gain overloads taking it, with the same results
+    as the item-name forms. The `_atom_site` loop (and `required_coordinate`,
+    `auth_or_label`) resolves its columns once before the row loop; no other
+    caller changes. The error messages' item names stay the names the
+    loop passes today.
+- **Writer allocations** (`mmcif_write.cpp`).
+  - `build_table` builds each column's full tag (`category + "." + item`)
+    once, not once per cell, and its first pass reuses the spelling cache its
+    second pass already keeps instead of lowercasing every item of every row.
+  - `write_atom_site` builds its `_atom_site.*` item names once per call,
+    outside the atom loop, for `name_token` and `cif_quote`.
+  - `written_ids` finds a repeated serial by sorting a copy and comparing
+    neighbours instead of building a `std::set`.
+  - Numbers keep `snprintf` and its formats, and the block is still
+    assembled in full before it is written.
+- **Byte-identical corpus.** The check lives outside the repository in
+  `/Users/johnss51/.cache/hyperpowers/oeio-perf/` (it reads files that are
+  not in the repository and only serves this round):
+  - `capture.cpp`, built with the build tree's include flags against its
+    `liboeio.a`, takes an output directory and the corpus paths. For each
+    file it writes into `<out>/<file name>/`: `structure.cif` (`read_text_file`,
+    `MmcifDocument`, `read_block(0)`, `write_mmcif_block`); for model 0,
+    `mmcif_block.cif` (the text `OEGetMMCIFData` returns after `to_oemol`),
+    `title.txt`, `pdb_pairs.txt` (every pair, tag and value, in order),
+    `atoms.txt` (per atom in order: name, element, formal charge, residue
+    name, chain, residue number, insertion code, SubChainID, EntityID,
+    SequenceID and coordinates printed with `%.17g`) and `bonds.txt` (begin
+    and end atom index and order, in bond order); and `roundtrip.cif`
+    (`from_oemol` of that molecule, then `write_mmcif_block`). A file that
+    throws writes `error.txt` with the exception's message instead.
+  - The corpus: the eight mmCIF fixtures of `tests/data/mmcif` (`1a14`,
+    `1aho`, `1bna`, `1crn`, `1l2y`, `2buk`, `3htb` `.cif.gz` and
+    `schrodinger_style.cif`) and four large structures on this machine:
+    `/Users/johnss51/Development/cpp/ChimeraX/testdata/1vqn.cif`,
+    `/Users/johnss51/Data/Publications/2024-Neosubstrate_Selectivity_Paper/5fqd.cif`,
+    `/Users/johnss51/Data/Publications/2024-Neosubstrate_Selectivity_Paper/6xk9.cif`
+    and `/Users/johnss51/Development/cpp/oeselect/tests/assets/9Q03.cif`.
+  - The baseline is captured once, from 0.7.5 (`aa16ce5`) before the first
+    change, into `oeio-perf/baseline/`. After each change the same tool,
+    rebuilt against the changed library, writes `oeio-perf/after/`, and
+    `diff -r oeio-perf/baseline oeio-perf/after` must print nothing.
+  - The four changes are the four bullets above, each its own task, in the
+    order given. Assumption: the four large files stay at their paths,
+    validate via a check that each exists before the baseline is captured.
+- **Behaviour.** Every input reads and writes exactly as in 0.7.5. The
+  error messages the changed code can raise stay word for word: `not a
+  number` and `not an integer` (Table), `coordinate is null`
+  (`required_coordinate`) and `non-finite` (the writer). The duplicate-item
+  check (`oeio: duplicate item <tag> in block <name>`) is not touched.
+- **Tests (gtest).** `find_table` on a block with mixed-case tags, a
+  category that is a prefix of another (`_struct` and `_struct_conn`) and a
+  tag with no item (`_struct.`, kept as an empty item name);
+  `num`/`integer`/`str` on bare, single- and double-quoted, text-field and
+  quoted-`?` cells, with the error message of each failing case; the column-handle overloads against the item-name
+  forms, including a missing column and a row past a short column;
+  `conn_ids` on interleaved types against `conn_id`; `written_ids` with
+  and without repeated serials. Existing tests are not changed.
+- **Measurement.** `oeio-perf/driver.cpp` (the profiling driver, built
+  like `capture.cpp` from a release build with `-O3 -g`) prints each
+  phase's time for a file (read_text, parse, read_block, to_oemol,
+  from_oemol, write_block). The baseline is measured at `aa16ce5`, with the
+  baseline capture: `phases` run three times on 1VQN, 1CRN and 1L2Y, and the
+  median of each phase per file recorded in this section. After the last
+  task the same procedure runs on the changed library and its medians are
+  recorded beside the baseline. A phase more than 10% slower than its
+  baseline median is a finding for the final review. (The figures at the top
+  of this section are the profiling run's and are not the comparison
+  baseline.)
+- **Suites.** After each task the full C++ suite (ctest) passes and the
+  corpus check prints nothing. After the last task the full ctest and
+  pytest suites both pass on the merged result.
+- **Docs.** `CHANGELOG.md` gains a Changed entry under `[Unreleased]`
+  naming the faster reading and writing of mmCIF.
 
 ## 11. Out of scope
 
