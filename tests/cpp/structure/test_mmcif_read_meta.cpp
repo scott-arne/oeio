@@ -1574,4 +1574,16 @@ TEST(MmcifMeta, SeqresNamesByLabelId) {
     EXPECT_TRUE(ParsedMetadata("data_t\n_entry.id x\n").seqres_names().empty());
 }
 
+TEST(MmcifMeta, ConnIdsMatchConnIdForInterleavedTypes) {
+    const char* const types[] = {"covale", "disulf", "covale", "metalc", "disulf", "covale", "hydrog"};
+    std::vector<Connection> connections(7);
+    for (std::size_t i = 0; i < connections.size(); ++i) connections[i].type = types[i];
+    const std::vector<std::string> ids = conn_ids(connections);
+    ASSERT_EQ(ids.size(), connections.size());
+    for (std::size_t i = 0; i < connections.size(); ++i) EXPECT_EQ(ids[i], conn_id(connections, i)) << i;
+    EXPECT_EQ(ids, (std::vector<std::string>{"covale1", "disulf1", "covale2", "metalc1", "disulf2",
+                                             "covale3", "hydrog1"}));
+    EXPECT_TRUE(conn_ids({}).empty());
+}
+
 }  // namespace

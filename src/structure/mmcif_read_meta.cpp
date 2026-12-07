@@ -1258,6 +1258,10 @@ void read_connections(const gemmi::cif::Block& block, const ModelIndex& index, R
     const Table conn = find_table(block, "_struct_conn");
     int disulfides = 0;
     std::vector<std::string> written_ids;  // _struct_conn.id of each connection
+    // Connections of each type so far, for the id conn_id would give the
+    // connection appended last (it counts again from the start each call).
+    std::map<std::string, std::size_t> type_counts;
+    for (const Connection& o : s.connections) ++type_counts[o.type];
     for (std::size_t row = 0; row < conn.rows(); ++row) {
         Connection c;
         c.type = lower(conn.str(row, "conn_type_id", ""));
@@ -1277,7 +1281,7 @@ void read_connections(const gemmi::cif::Block& block, const ModelIndex& index, R
         c.distance = conn.num(row, "pdbx_dist_value");
         s.connections.push_back(c);
         written_ids.push_back(conn.str(row, "id", ""));
-        ledger.rekey(conn, row, {conn_id(s.connections, s.connections.size() - 1)});
+        ledger.rekey(conn, row, {c.type + std::to_string(++type_counts[c.type])});
         ledger.identify(conn, row, s.connections.size() - 1);
     }
     // A partner element the name rules above would not give (an absent HEM FE).

@@ -130,6 +130,10 @@ std::string ordinal_key(std::size_t index);
 /// alternate-location rows sharing an SSBOND serial still get distinct ids.
 std::string conn_id(const std::vector<Connection>& connections, std::size_t i);
 
+/// \brief conn_id of every connection, in one pass: element i equals
+/// conn_id(connections, i).
+std::vector<std::string> conn_ids(const std::vector<Connection>& connections);
+
 /// \brief `pdbx_src_id` of the source row of entity \p e: its source_id, else
 /// "1" (a source row read without an id, or SOURCE tokens from PDB records).
 std::string source_row_id(const Entity& e);

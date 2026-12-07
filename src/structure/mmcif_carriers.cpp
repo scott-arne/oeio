@@ -305,6 +305,14 @@ std::string conn_id(const std::vector<Connection>& connections, std::size_t i) {
     return connections[i].type + std::to_string(count);
 }
 
+std::vector<std::string> conn_ids(const std::vector<Connection>& connections) {
+    std::map<std::string, std::size_t> counts;  // connections of each type so far
+    std::vector<std::string> ids;
+    ids.reserve(connections.size());
+    for (const Connection& c : connections) ids.push_back(c.type + std::to_string(++counts[c.type]));
+    return ids;
+}
+
 std::string source_row_id(const Entity& e) { return e.source_id.empty() ? "1" : e.source_id; }
 
 std::string helix_conf_id(std::size_t i) { return "HELX_P" + std::to_string(i + 1); }

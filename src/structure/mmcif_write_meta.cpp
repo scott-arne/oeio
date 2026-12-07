@@ -608,10 +608,11 @@ void put_partner(Row& row, const ConnPartner& p, const std::string& n) {
 
 std::vector<Row> conn_rows(const Structure& s) {
     std::vector<Row> rows;
+    const std::vector<std::string> ids = conn_ids(s.connections);
     for (std::size_t i = 0; i < s.connections.size(); ++i) {
         const Connection& c = s.connections[i];
         Row row;
-        put(row, "id", unstored(conn_id(s.connections, i)));
+        put(row, "id", unstored(ids[i]));
         put(row, "conn_type_id", Cell::of(c.type));
         put_partner(row, c.p1, "1");
         put_partner(row, c.p2, "2");
