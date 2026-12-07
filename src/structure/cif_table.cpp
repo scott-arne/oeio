@@ -18,20 +18,24 @@ const std::string& cell(const gemmi::cif::Item& item, std::size_t col, std::size
     return item.type == gemmi::cif::ItemType::Loop ? item.loop.val(row, col) : item.pair[1];
 }
 
-/// The value of \p item in \p row as gemmi holds it (quoted or bare), or
+/// The value of column \p c in \p row as gemmi holds it (quoted or bare), or
 /// null for a missing column or row.
-const std::string* cell_of(const Table& t, std::size_t row, const std::string& item) {
-    // Column names are lower case, as are nearly all callers' item names, so
-    // an exact match spares lower()'s copy.
-    auto it = t.columns.find(item);
-    if (it == t.columns.end()) it = t.columns.find(lower(item));
-    if (it == t.columns.end()) return nullptr;
-    const gemmi::cif::Item& ci = *it->second.first;
+const std::string* cell_at(const Table::Column& c, std::size_t row) {
+    if (c.item == nullptr) return nullptr;
+    const gemmi::cif::Item& ci = *c.item;
     // A category split across a loop and a pair has columns of unequal length.
-    const std::size_t column_rows =
-        ci.type == gemmi::cif::ItemType::Loop ? ci.loop.length() : 1;
+    const std::size_t column_rows = ci.type == gemmi::cif::ItemType::Loop ? ci.loop.length() : 1;
     if (row >= column_rows) return nullptr;
-    return &cell(ci, it->second.second, row);
+    return &cell(ci, c.col, row);
+}
+
+/// The text a non-null cell stands for. A cell that does not start with a
+/// quote or ';' is its own text (gemmi's as_string returns it unchanged), so
+/// it is used in place; any other goes through as_string into \p buffer.
+const std::string& cell_text(const std::string& value, std::string& buffer) {
+    if (!value.empty() && value[0] != '\'' && value[0] != '"' && value[0] != ';') return value;
+    buffer = gemmi::cif::as_string(value);
+    return buffer;
 }
 
 /// True when \p tag begins with \p prefix (lower case), comparing each of
@@ -57,8 +61,26 @@ bool Table::has(const std::string& item) const {
     return columns.count(lower(item)) != 0;
 }
 
+Table::Column Table::column(const std::string& item) const {
+    Column c;
+    c.name = item;
+    // Column names are lower case, as are nearly all callers' item names, so
+    // an exact match spares lower()'s copy.
+    auto it = columns.find(item);
+    if (it == columns.end()) it = columns.find(lower(item));
+    if (it != columns.end()) {
+        c.item = it->second.first;
+        c.col = it->second.second;
+    }
+    return c;
+}
+
 std::optional<std::string> Table::raw(std::size_t row, const std::string& item) const {
-    const std::string* value = cell_of(*this, row, item);
+    return raw(row, column(item));
+}
+
+std::optional<std::string> Table::raw(std::size_t row, const Column& c) const {
+    const std::string* value = cell_at(c, row);
     if (value == nullptr) return std::nullopt;
     // as_string maps '?' and '.' to "", which would lose the distinction
     // between a null and an empty quoted value, so keep nulls as written.
@@ -67,37 +89,55 @@ std::optional<std::string> Table::raw(std::size_t row, const std::string& item) 
 }
 
 std::string Table::str(std::size_t row, const std::string& item, const std::string& dflt) const {
+    return str(row, column(item), dflt);
+}
+
+std::string Table::str(std::size_t row, const Column& c, const std::string& dflt) const {
     // raw_literal(literal_raw(text)) is text, so the raw value is skipped.
-    const std::string* value = cell_of(*this, row, item);
-    return (value == nullptr || is_null(*value)) ? dflt : gemmi::cif::as_string(*value);
+    const std::string* value = cell_at(c, row);
+    if (value == nullptr || is_null(*value)) return dflt;
+    std::string buffer;
+    return cell_text(*value, buffer);
 }
 
 std::optional<double> Table::num(std::size_t row, const std::string& item) const {
-    auto r = raw(row, item);
-    if (!r || is_null(*r)) return std::nullopt;
-    const std::optional<std::string> v = raw_literal(*r);
-    const char* begin = v->c_str();
+    return num(row, column(item));
+}
+
+std::optional<double> Table::num(std::size_t row, const Column& c) const {
+    // A bare '?' or '.' is null; any other cell is parsed as the text it
+    // stands for, which raw_literal(raw()) gave before (the round trip is
+    // the identity), so a quoted '?' is still "not a number: ?".
+    const std::string* value = cell_at(c, row);
+    if (value == nullptr || is_null(*value)) return std::nullopt;
+    std::string buffer;
+    const std::string& v = cell_text(*value, buffer);
+    const char* begin = v.c_str();
     char* end = nullptr;
     const double d = std::strtod(begin, &end);
-    if (v->empty() || end != begin + v->size() || !std::isfinite(d)) {
-        throw BlockError("oeio: " + category + "." + item + " row " + std::to_string(row + 1) +
-                         ": not a number: " + *v);
+    if (v.empty() || end != begin + v.size() || !std::isfinite(d)) {
+        throw BlockError("oeio: " + category + "." + c.name + " row " + std::to_string(row + 1) +
+                         ": not a number: " + v);
     }
     return d;
 }
 
 std::optional<int> Table::integer(std::size_t row, const std::string& item) const {
-    auto r = raw(row, item);
-    if (!r || is_null(*r)) return std::nullopt;
-    const std::optional<std::string> v = raw_literal(*r);
-    const char* begin = v->c_str();
+    return integer(row, column(item));
+}
+
+std::optional<int> Table::integer(std::size_t row, const Column& c) const {
+    const std::string* value = cell_at(c, row);
+    if (value == nullptr || is_null(*value)) return std::nullopt;
+    std::string buffer;
+    const std::string& v = cell_text(*value, buffer);
+    const char* begin = v.c_str();
     char* end = nullptr;
     errno = 0;
     const long n = std::strtol(begin, &end, 10);
-    if (v->empty() || end != begin + v->size() || errno == ERANGE || n > INT_MAX ||
-        n < INT_MIN) {
-        throw BlockError("oeio: " + category + "." + item + " row " + std::to_string(row + 1) +
-                         ": not an integer: " + *v);
+    if (v.empty() || end != begin + v.size() || errno == ERANGE || n > INT_MAX || n < INT_MIN) {
+        throw BlockError("oeio: " + category + "." + c.name + " row " + std::to_string(row + 1) +
+                         ": not an integer: " + v);
     }
     return static_cast<int>(n);
 }

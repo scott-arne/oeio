@@ -53,6 +53,21 @@ struct Table {
     /// number, for items whose text the reader keeps when it does not parse.
     std::optional<double> num_if(std::size_t row, const std::string& item) const;
     std::optional<int> integer_if(std::size_t row, const std::string& item) const;
+
+    /// \brief A resolved column, so a loop over many rows looks the item
+    /// up once.
+    struct Column {
+        const gemmi::cif::Item* item = nullptr;  ///< null for a missing column
+        std::size_t col = 0;                     ///< column within a loop item
+        std::string name;                        ///< item name as asked, for messages
+    };
+    Column column(const std::string& item) const;
+    /// The item-name accessors above, for a resolved column; each returns
+    /// what its item-name form returns for Column::name.
+    std::optional<std::string> raw(std::size_t row, const Column& c) const;
+    std::string str(std::size_t row, const Column& c, const std::string& dflt) const;
+    std::optional<double> num(std::size_t row, const Column& c) const;
+    std::optional<int> integer(std::size_t row, const Column& c) const;
 };
 
 /// \brief Collect every item of \p category (without trailing '.'); the table
