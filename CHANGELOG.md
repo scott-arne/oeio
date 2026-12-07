@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copies, and the writer builds tag strings once per column. Output is byte
   for byte the same. On a 99,077-atom ribosome (1VQN) reading the block
   into a Structure drops from 370.0 ms to 192.8 ms and writing it from
-  373.4 ms to 270.2 ms; a small entry (1CRN) reads in 2.4 ms instead of
-  7.2 ms.
+  373.4 ms to 270.2 ms; for a small entry (1CRN) reading its block takes
+  2.4 ms instead of 7.2 ms.
 
 ## [0.7.5] - 2026-12-07
 

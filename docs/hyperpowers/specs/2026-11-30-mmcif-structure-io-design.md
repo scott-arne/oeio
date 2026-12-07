@@ -1917,6 +1917,12 @@ about 15%), `from_oemol` 301 ms, `write_mmcif_block` 372 ms. 1CRN reads in
   | 1VQN | 3.2 | 46.9 | 192.8 | 1278.7 | 254.5 | 270.2 |
   | 1CRN | 0.1 | 0.3 | 2.4 | 2.6 | 2.5 | 1.9 |
   | 1L2Y | 1.0 | 3.4 | 5.9 | 2.6 | 1.8 | 1.4 |
+- **Phases over the threshold.** Two phases are more than 10% over their
+  baseline medians: 1CRN parse (0.2 -> 0.3 ms) and 1L2Y read_text (0.9 ->
+  1.0 ms). Both differ by one 0.1 ms rounding step of the driver, in code
+  this round does not change (`read_text_file` and the gemmi parse in
+  `MmcifDocument`'s constructor), and 1VQN parse moved +9% in the same run;
+  the final review ruled them run-to-run noise, not regressions.
 - **Suites.** After each task the full C++ suite (ctest) passes and the
   corpus check prints nothing. After the last task the full ctest and
   pytest suites both pass on the merged result.
