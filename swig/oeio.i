@@ -485,7 +485,7 @@ void _install_exception_types(PyObject* err,
 // ============================================================================
 #define OEIO_VERSION_MAJOR 0
 #define OEIO_VERSION_MINOR 7
-#define OEIO_VERSION_PATCH 5
+#define OEIO_VERSION_PATCH 6
 
 // ============================================================================
 // Header includes for SWIG compilation
