@@ -55,7 +55,7 @@
 
 ### Task 1: Capture tool, timing driver and the 0.7.5 baseline
 
-**Risk tier:** standard — creates the tooling every later task relies on to prove byte identity; no library code changes
+**Risk tier:** high — creates the capture tool whose output every later task's byte-identity check trusts; no library code changes
 
 **Depends on:** none
 
@@ -487,7 +487,7 @@ git commit -m "perf: match CIF tags in place in find_table"
 
 ### Task 3: Connection ids in one pass
 
-**Risk tier:** standard — the ids key `_struct_conn` rows in the reader's row ledger and in written files; a wrong count renames connections
+**Risk tier:** high — changes how the mmCIF writer and reader number `_struct_conn` ids, which written files keep; a wrong count renames connections
 
 **Depends on:** Task 2
 
@@ -994,7 +994,7 @@ git commit -m "perf: read CIF cells without redundant copies and resolve atom_si
 
 ### Task 5: Writer builds tag strings once and checks serials by sorting
 
-**Risk tier:** standard — every written category passes through `build_table`; a wrong column mapping changes written files
+**Risk tier:** high — changes the mmCIF writer's table and `_atom_site` paths, which every written file passes through; a wrong column mapping changes written files
 
 **Depends on:** Task 4
 
@@ -1242,10 +1242,10 @@ Fill the numbers from the 1VQN `read_block` and `write_block` medians and the 1C
 ctest --test-dir build-prof --output-on-failure
 cmake --build build-mmcif -j
 ctest --test-dir build-mmcif --output-on-failure
-"$PYTHON" -m pytest tests/python -q
+PYTHONPATH=python "$PYTHON" -m pytest tests/python -q
 ```
 
-(If `build-mmcif/CMakeCache.txt` is missing: `cmake -S . -B build-mmcif -DCMAKE_BUILD_TYPE=Release -DOPENEYE_ROOT="$OPENEYE_ROOT" -DPython3_EXECUTABLE="$PYTHON" -DOEIO_BUILD_TESTS=ON $CMAKE_ARGS`. The Python suite takes about five minutes.)
+(If `build-mmcif/CMakeCache.txt` is missing: `cmake -S . -B build-mmcif -DCMAKE_BUILD_TYPE=Release -DOPENEYE_ROOT="$OPENEYE_ROOT" -DPython3_EXECUTABLE="$PYTHON" -DOEIO_BUILD_TESTS=ON $CMAKE_ARGS`. Building `build-mmcif` refreshes the extension module in `python/oeio` (the `oeio_python` target), and `PYTHONPATH=python` makes pytest import that copy rather than any installed one. The Python suite takes about five minutes.)
 Expected: all PASS.
 
 - [ ] **Step 5: Run the corpus check a last time**
