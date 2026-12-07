@@ -666,7 +666,7 @@ void write_atom_site(const Structure& s, std::ostream& out) {
         for (const Chain& c : m.chains) {
             // A blank PDB chain id is an empty value, not a null: the reader
             // takes label_asym_id for a null auth_asym_id.
-            const std::string chain = cif_quote(c.auth_id, "_atom_site.auth_asym_id");
+            const std::string chain = cif_quote(c.auth_id, AUTH_ASYM);
             for (const Residue& r : c.residues) {
                 const std::string comp = name_token(r.name, AUTH_COMP);
                 const std::string label_comp = name_token(r.label_comp_id, LABEL_COMP);
