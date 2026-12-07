@@ -1851,9 +1851,9 @@ about 15%), `from_oemol` 301 ms, `write_mmcif_block` 372 ms. 1CRN reads in
     neighbours instead of building a `std::set`.
   - Numbers keep `snprintf` and its formats, and the block is still
     assembled in full before it is written.
-- **Byte-identical corpus.** The check lives outside the repository in
-  `/Users/johnss51/.cache/hyperpowers/oeio-perf/` (it reads files that are
-  not in the repository and only serves this round):
+- **Byte-identical corpus.** The check lives outside the repository in a
+  cache directory, `<perf-dir>` (it reads files that are not in the
+  repository and only serves this round):
   - `capture.cpp`, built with the build tree's include flags against its
     `liboeio.a`, takes an output directory and the corpus paths. For each
     file it writes into `<out>/<file name>/`: `structure.cif` (`read_text_file`,
@@ -1868,15 +1868,14 @@ about 15%), `from_oemol` 301 ms, `write_mmcif_block` 372 ms. 1CRN reads in
     throws writes `error.txt` with the exception's message instead.
   - The corpus: the eight mmCIF fixtures of `tests/data/mmcif` (`1a14`,
     `1aho`, `1bna`, `1crn`, `1l2y`, `2buk`, `3htb` `.cif.gz` and
-    `schrodinger_style.cif`) and four large structures on this machine:
-    `/Users/johnss51/Development/cpp/ChimeraX/testdata/1vqn.cif`,
-    `/Users/johnss51/Data/Publications/2024-Neosubstrate_Selectivity_Paper/5fqd.cif`,
-    `/Users/johnss51/Data/Publications/2024-Neosubstrate_Selectivity_Paper/6xk9.cif`
-    and `/Users/johnss51/Development/cpp/oeselect/tests/assets/9Q03.cif`.
+    `schrodinger_style.cif`) and four large structures outside the
+    repository: `../ChimeraX/testdata/1vqn.cif`, `<pub-data>/5fqd.cif`,
+    `<pub-data>/6xk9.cif` and `../oeselect/tests/assets/9Q03.cif`, where
+    `<pub-data>` is a local data directory the controller names.
   - The baseline is captured once, from 0.7.5 (`aa16ce5`) before the first
-    change, into `oeio-perf/baseline/`. After each change the same tool,
-    rebuilt against the changed library, writes `oeio-perf/after/`, and
-    `diff -r oeio-perf/baseline oeio-perf/after` must print nothing.
+    change, into `<perf-dir>/baseline/`. After each change the same tool,
+    rebuilt against the changed library, writes `<perf-dir>/after/`, and
+    `diff -r <perf-dir>/baseline <perf-dir>/after` must print nothing.
   - The four changes are the four bullets above, each its own task, in the
     order given. Assumption: the four large files stay at their paths,
     validate via a check that each exists before the baseline is captured.
@@ -1893,7 +1892,7 @@ about 15%), `from_oemol` 301 ms, `write_mmcif_block` 372 ms. 1CRN reads in
   forms, including a missing column and a row past a short column;
   `conn_ids` on interleaved types against `conn_id`; `written_ids` with
   and without repeated serials. Existing tests are not changed.
-- **Measurement.** `oeio-perf/driver.cpp` (the profiling driver, built
+- **Measurement.** `<perf-dir>/driver.cpp` (the profiling driver, built
   like `capture.cpp` from a release build with `-O3 -g`) prints each
   phase's time for a file (read_text, parse, read_block, to_oemol,
   from_oemol, write_block). The baseline is measured at `aa16ce5`, with the
