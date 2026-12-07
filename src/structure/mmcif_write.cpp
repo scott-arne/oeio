@@ -181,21 +181,28 @@ void keep_ids_unique(std::vector<Row>& rows, const std::string& id_item) {
 OutTable build_table(const std::string& category, const std::vector<Row>& rows,
                      const std::set<std::string>* source_items = nullptr) {
     std::vector<std::string> columns;
-    std::map<std::string, std::size_t> index;
+    std::map<std::string, std::size_t> index;    // lower-cased item -> column
+    std::map<std::string, std::size_t> spelled;  // item as written in a row -> column
     std::vector<bool> has_value, needed;
     for (const Row& row : rows) {
         for (const auto& item : row) {
-            const std::string key = lower(item.first);
-            auto it = index.find(key);
-            if (it == index.end()) {
-                it = index.emplace(key, columns.size()).first;
-                columns.push_back(item.first);
-                has_value.push_back(false);
-                needed.push_back(source_items == nullptr || source_items->count(key) != 0);
+            // Rows repeat the same spellings, so each is lower-cased once.
+            auto known = spelled.find(item.first);
+            if (known == spelled.end()) {
+                const std::string key = lower(item.first);
+                auto it = index.find(key);
+                if (it == index.end()) {
+                    it = index.emplace(key, columns.size()).first;
+                    columns.push_back(item.first);
+                    has_value.push_back(false);
+                    needed.push_back(source_items == nullptr || source_items->count(key) != 0);
+                }
+                known = spelled.emplace(item.first, it->second).first;
             }
+            const std::size_t c = known->second;
             const Cell& cell = item.second;
-            if (cell.kind != Cell::ABSENT) has_value[it->second] = true;
-            if (cell.kind == Cell::RAW || (cell.kind == Cell::TEXT && !cell.null_equiv)) needed[it->second] = true;
+            if (cell.kind != Cell::ABSENT) has_value[c] = true;
+            if (cell.kind == Cell::RAW || (cell.kind == Cell::TEXT && !cell.null_equiv)) needed[c] = true;
         }
     }
     for (std::size_t c = 0; c < columns.size(); ++c) has_value[c] = has_value[c] && needed[c];
@@ -208,18 +215,15 @@ OutTable build_table(const std::string& category, const std::vector<Row>& rows,
         table.items.push_back(columns[c]);
     }
     if (kept.empty()) return table;
-    std::map<std::string, std::size_t> spelled;  // item as written in a row -> column
+    // The full tag only names the item in token_of's errors; built once per column.
+    std::vector<std::string> tags(columns.size());
+    for (std::size_t c : kept) tags[c] = category + "." + columns[c];
     for (const Row& row : rows) {
         std::vector<const Cell*> cells(columns.size(), nullptr);
-        for (const auto& item : row) {
-            auto it = spelled.find(item.first);
-            if (it == spelled.end()) it = spelled.emplace(item.first, index.at(lower(item.first))).first;
-            cells[it->second] = &item.second;
-        }
+        for (const auto& item : row) cells[spelled.at(item.first)] = &item.second;
         std::vector<std::string> tokens;
-        for (std::size_t c : kept) {
-            tokens.push_back(cells[c] ? token_of(*cells[c], category + "." + columns[c]) : "?");
-        }
+        tokens.reserve(kept.size());
+        for (std::size_t c : kept) tokens.push_back(cells[c] ? token_of(*cells[c], tags[c]) : "?");
         table.rows.push_back(std::move(tokens));
     }
     return table;
@@ -606,8 +610,8 @@ void regenerate_branch_scheme(const Structure& s, std::vector<RawCategory>& cats
 
 // --- coordinates ------------------------------------------------------------------------
 
-std::string name_token(const std::string& value, const char* item) {
-    return value.empty() ? "?" : cif_quote(value, std::string("_atom_site.") + item);
+std::string name_token(const std::string& value, const std::string& tag) {
+    return value.empty() ? "?" : cif_quote(value, tag);
 }
 
 /// `_atom_site.id` of every atom of \p m in writing order: the serials, or
@@ -621,8 +625,9 @@ std::vector<int> written_ids(const Model& m) {
         }
     }
     if (m.bonds.empty()) return ids;
-    const std::set<int> distinct(ids.begin(), ids.end());
-    if (distinct.size() == ids.size()) return ids;
+    std::vector<int> sorted = ids;
+    std::sort(sorted.begin(), sorted.end());
+    if (std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end()) return ids;
     for (std::size_t i = 0; i < ids.size(); ++i) ids[i] = static_cast<int>(i) + 1;
     return ids;
 }
@@ -635,6 +640,16 @@ void write_atom_site(const Structure& s, std::ostream& out) {
         }
     }
     if (!any) return;
+    // Item names for cif_quote's errors, built once rather than per atom.
+    const std::string AUTH_COMP = "_atom_site.auth_comp_id";
+    const std::string LABEL_COMP = "_atom_site.label_comp_id";
+    const std::string LABEL_ASYM = "_atom_site.label_asym_id";
+    const std::string LABEL_ENTITY = "_atom_site.label_entity_id";
+    const std::string INS_CODE = "_atom_site.pdbx_PDB_ins_code";
+    const std::string LABEL_ATOM = "_atom_site.label_atom_id";
+    const std::string TYPE_SYMBOL = "_atom_site.type_symbol";
+    const std::string ALT_ID = "_atom_site.label_alt_id";
+    const std::string AUTH_ASYM = "_atom_site.auth_asym_id";
     static const char* const COLUMNS[] = {
         "group_PDB",       "id",           "type_symbol",       "label_atom_id",  "label_alt_id",
         "label_comp_id",   "label_asym_id", "label_entity_id",  "label_seq_id",   "pdbx_PDB_ins_code",
@@ -653,19 +668,19 @@ void write_atom_site(const Structure& s, std::ostream& out) {
             // takes label_asym_id for a null auth_asym_id.
             const std::string chain = cif_quote(c.auth_id, "_atom_site.auth_asym_id");
             for (const Residue& r : c.residues) {
-                const std::string comp = name_token(r.name, "auth_comp_id");
-                const std::string label_comp = name_token(r.label_comp_id, "label_comp_id");
-                const std::string asym = name_token(r.label_asym_id, "label_asym_id");
-                const std::string entity = name_token(r.entity_id, "label_entity_id");
+                const std::string comp = name_token(r.name, AUTH_COMP);
+                const std::string label_comp = name_token(r.label_comp_id, LABEL_COMP);
+                const std::string asym = name_token(r.label_asym_id, LABEL_ASYM);
+                const std::string entity = name_token(r.entity_id, LABEL_ENTITY);
                 const std::string seq = r.label_seq_id ? std::to_string(*r.label_seq_id) : ".";
-                const std::string icode = r.icode == ' ' ? "?" : name_token(std::string(1, r.icode), "pdbx_PDB_ins_code");
+                const std::string icode = r.icode == ' ' ? "?" : name_token(std::string(1, r.icode), INS_CODE);
                 for (const Atom& a : r.atoms) {
-                    const std::string name = name_token(a.name, "label_atom_id");
+                    const std::string name = name_token(a.name, LABEL_ATOM);
                     const std::string label =
-                        a.label_name.empty() ? name : name_token(a.label_name, "label_atom_id");
+                        a.label_name.empty() ? name : name_token(a.label_name, LABEL_ATOM);
                     out << (r.het ? "HETATM" : "ATOM") << ' ' << ids[next++] << ' '
-                        << name_token(a.element, "type_symbol") << ' ' << label << ' '
-                        << (a.alt_loc == ' ' ? "." : name_token(std::string(1, a.alt_loc), "label_alt_id")) << ' '
+                        << name_token(a.element, TYPE_SYMBOL) << ' ' << label << ' '
+                        << (a.alt_loc == ' ' ? "." : name_token(std::string(1, a.alt_loc), ALT_ID)) << ' '
                         << label_comp << ' ' << asym << ' ' << entity << ' ' << seq << ' ' << icode << ' ';
                     // "nan" and "inf" would print, but oeio's reader rejects
                     // them, so the write would succeed into an unreadable file.

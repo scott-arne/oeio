@@ -830,6 +830,19 @@ TEST(MmcifWrite, OeioBondStaysUnambiguousWithRepeatedSerials) {
     EXPECT_EQ(b.models[0].bonds[1].b.residue, 1u);
 }
 
+TEST(MmcifWrite, OeioBondFindsARepeatedSerialOutOfOrder) {
+    // Serials 5, 3, 5: the repeat is not between neighbours in writing
+    // order, so the writer must still number the atoms itself.
+    Structure s = minimal_with_bonds();
+    std::vector<Atom>& gly = s.models[0].chains[0].residues[0].atoms;
+    gly[0].serial = 5;
+    gly[1].serial = 3;
+    s.models[0].chains[0].residues[1].atoms[0].serial = 5;
+    std::ostringstream out;
+    write_mmcif_block(s, out);
+    EXPECT_EQ(oeio_bond_rows(out.str()), (std::vector<std::string>{"1 1 2 doub Y", "1 2 3 sing N"})) << out.str();
+}
+
 TEST(MmcifWrite, OeioBondRowsPerModel) {
     Structure s = minimal_with_bonds();
     s.models.push_back(s.models[0]);
