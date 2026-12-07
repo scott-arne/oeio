@@ -1903,6 +1903,13 @@ about 15%), `from_oemol` 301 ms, `write_mmcif_block` 372 ms. 1CRN reads in
   baseline median is a finding for the final review. (The figures at the top
   of this section are the profiling run's and are not the comparison
   baseline.)
+- **Baseline medians** (`aa16ce5`, three runs, ms):
+
+  | File | read_text | parse | read_block | to_oemol | from_oemol | write_block |
+  |---|---|---|---|---|---|---|
+  | 1VQN | 3.0 | 43.0 | 370.0 | 1336.0 | 304.5 | 373.4 |
+  | 1CRN | 0.1 | 0.2 | 7.2 | 2.8 | 6.6 | 2.1 |
+  | 1L2Y | 0.9 | 3.2 | 22.5 | 2.7 | 4.9 | 1.5 |
 - **Suites.** After each task the full C++ suite (ctest) passes and the
   corpus check prints nothing. After the last task the full ctest and
   pytest suites both pass on the merged result.
