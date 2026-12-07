@@ -4383,6 +4383,22 @@ TEST(Roundtrip, LiteralLabelIdSeqresEditIsReadAsBefore) {
     EXPECT_EQ(text.find("SEQRES"), std::string::npos) << text;
 }
 
+/// Pins the known limit of spec 10.6: in an old OEMol (no recorded names), a
+/// residue at an ALA1 position and its SEQRES pair renamed alike (to VAL)
+/// keep ALA1, because the 10.4 inference takes the residue's new name.
+TEST(Roundtrip, OldBlockSingleEntityRenameAlikeKeepsTheVariant) {
+    OEChem::OEGraphMol mol;
+    to_oemol(MmcifDocument(variant_on_own_chain(), "t").read_block(0), 0, mol);
+    const std::string block = without_seqres_names(OEChem::OEGetMMCIFData(mol));
+    ASSERT_EQ(block.find("_oeio_seqres_names"), std::string::npos) << block;
+    OEChem::OESetMMCIFData(mol, block);
+    rename_residues(mol, "ALA", "VAL");
+    edit_seqres(mol, "ALA", "VAL");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), (std::map<std::string, std::vector<std::string>>{{"1", {"ALA1", "GLY"}}})) << text;
+}
+
 /// The label_comp_id of every residue of models[0] named \p name.
 std::set<std::string> label_ids_of(const Structure& s, const std::string& name) {
     std::set<std::string> out;
@@ -4394,8 +4410,23 @@ std::set<std::string> label_ids_of(const Structure& s, const std::string& name) 
     return out;
 }
 
-bool has_component(const Structure& s, const std::string& id) {
-    return std::any_of(s.components.begin(), s.components.end(), [&id](const Component& c) { return c.id == id; });
+const Component* find_component(const Structure& s, const std::string& id) {
+    const auto it = std::find_if(s.components.begin(), s.components.end(),
+                                 [&id](const Component& c) { return c.id == id; });
+    return it == s.components.end() ? nullptr : &*it;
+}
+
+/// A SEQRES edit the recorded names cannot reproduce but the records alone
+/// can (HIE GLY to HIS GLY) is read as the SEQRES names say; the recorded
+/// names are cleared, so the HIE label id is not restored as HIS.
+TEST(Roundtrip, FallbackReadClearsTheRecordedNames) {
+    OEChem::OEGraphMol mol;
+    to_oemol(MmcifDocument(three_character_variant_on_own_chain(), "t").read_block(0), 0, mol);
+    edit_seqres(mol, "HIE GLY", "HIS GLY");
+    const std::string text = write_blocks({record_of(mol)});
+    const Structure back = MmcifDocument(text, "w").read_block(0);
+    EXPECT_EQ(sequences_of(back), (std::map<std::string, std::vector<std::string>>{{"1", {"HIS", "GLY"}}})) << text;
+    EXPECT_EQ(label_ids_of(back, "HIE"), (std::set<std::string>{"HIE"})) << text;
 }
 
 /// An unedited variant residue gets its label id back after an OEMol hop
@@ -4406,8 +4437,13 @@ TEST(Roundtrip, SchrodingerHopRestoresVariantLabelIds) {
     const Structure back = MmcifDocument(text, "w").read_block(0);
     EXPECT_EQ(label_ids_of(back, "ALA"), (std::set<std::string>{"ALA1"})) << text;
     EXPECT_EQ(label_ids_of(back, "SER"), (std::set<std::string>{"SER1"})) << text;
-    EXPECT_TRUE(has_component(back, "ALA1")) << text;
-    EXPECT_TRUE(has_component(back, "SER1")) << text;
+    // A bare component (id only) would have no type or name; these come from the block's _chem_comp rows.
+    for (const auto& [id, name] : {std::pair<const char*, const char*>{"ALA1", "ALANINE"}, {"SER1", "SERINE"}}) {
+        const Component* c = find_component(back, id);
+        ASSERT_NE(c, nullptr) << id << "\n" << text;
+        EXPECT_EQ(c->type, "L-peptide linking") << id;
+        EXPECT_EQ(c->name, name) << id;
+    }
     EXPECT_EQ(poly_seq_rows(text), poly_seq_rows(source)) << text;
 }
 

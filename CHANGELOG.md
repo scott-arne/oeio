@@ -17,7 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   three characters this also holds for OEMols written by 0.7.3 and earlier.
   A SEQRES pair edited to write a recorded label id literally (`HIE GLY` to
   `HIE HIS` on a chain where HIS is written as HIE) passed the chain through
-  as text in 0.7.4; it is read again as 0.7.3 read it.
+  as text in 0.7.4; it is read again as 0.7.3 read it, unless the molecule
+  also has a chain shared by several entities (the fallback retries without
+  the block's sequences, so such a molecule still passes SEQRES through as
+  text).
 - **mmCIF written from an OEMol keeps label variants in `_atom_site`.** An
   unedited residue whose sequence entry is a label variant was written with
   its author name as `label_comp_id` (ALA for a Schrodinger `ALA1`, HIE for

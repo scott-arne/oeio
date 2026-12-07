@@ -1704,7 +1704,11 @@ under the rules of section 10.1. Terms are those of sections 10.3 to 10.5;
     (a block written by 0.7.3 or earlier) the section 10.4 inference maps a
     hint `ALA1` to the residue's name, so a single-entity `ALA1` chain keeps
     `ALA1` too; a three-character hint is not mapped there, so HIS against
-    HIE still takes the SEQRES names, as before.
+    HIE still takes the SEQRES names, as before. Known limit: in such an old
+    OEMol, a residue at an `ALA1` position and its SEQRES pair renamed alike
+    (to VAL) keep `ALA1`, because the inference takes the residue's new name
+    (0.7.4 read VAL); old OEMols already show the same masking on chains shared
+    by several entities (section 10.5).
 - **Edits the recorded names cannot reproduce** (entry "A SEQRES edit that
   writes a recorded label id literally passes the chain through").
   Verified on 0.7.4: `HIE GLY` edited to `HIE HIS` on a chain whose
